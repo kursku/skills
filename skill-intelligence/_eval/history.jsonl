@@ -1,0 +1,3 @@
+{"iter": 0, "score": 0.20, "strategy": "baseline-haiku", "diff_lines": 0, "timestamp": "2026-04-20T00:30:00Z"}
+{"iter": 0, "score": 1.00, "strategy": "baseline-haiku-reeval", "diff_lines": 0, "timestamp": "2026-04-20T14:50:00Z"}
+{"iter": 0, "score": 0.00, "strategy": "baseline-sonnet-3x-median-10scenarios", "diff_lines": 0, "timestamp": "2026-04-20T15:30:00Z"}
