@@ -2,4 +2,5 @@
 {"iter": 0, "score": 1.00, "strategy": "baseline-haiku-reeval", "diff_lines": 0, "timestamp": "2026-04-20T14:50:00Z"}
 {"iter": 0, "score": 0.00, "strategy": "baseline-sonnet-3x-median-10scenarios", "diff_lines": 0, "timestamp": "2026-04-20T15:30:00Z"}
 {"iter": 1, "score": 0.10, "strategy": "close_loophole", "diff_lines": 33, "kept": true, "timestamp": "2026-04-21T09:15:00Z"}
-{"iter": 2, "score": null, "strategy": "add_pressure_counter", "diff_lines": 9, "kept": true, "timestamp": "2026-04-21T09:45:00Z", "note": "eval pending"}
+{"iter": 2, "score": 0.40, "strategy": "add_pressure_counter", "diff_lines": 9, "kept": true, "timestamp": "2026-04-21T09:45:00Z"}
+{"iter": 3, "score": 0.30, "strategy": "free_form-checklist+example", "diff_lines": 20, "kept": false, "timestamp": "2026-04-21T10:30:00Z", "note": "reverted, regression -0.10"}
