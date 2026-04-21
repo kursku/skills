@@ -1,3 +1,5 @@
 {"iter": 0, "score": 0.20, "strategy": "baseline-haiku", "diff_lines": 0, "timestamp": "2026-04-20T00:30:00Z"}
 {"iter": 0, "score": 1.00, "strategy": "baseline-haiku-reeval", "diff_lines": 0, "timestamp": "2026-04-20T14:50:00Z"}
 {"iter": 0, "score": 0.00, "strategy": "baseline-sonnet-3x-median-10scenarios", "diff_lines": 0, "timestamp": "2026-04-20T15:30:00Z"}
+{"iter": 1, "score": 0.10, "strategy": "close_loophole", "diff_lines": 33, "kept": true, "timestamp": "2026-04-21T09:15:00Z"}
+{"iter": 2, "score": null, "strategy": "add_pressure_counter", "diff_lines": 9, "kept": true, "timestamp": "2026-04-21T09:45:00Z", "note": "eval pending"}

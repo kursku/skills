@@ -24,6 +24,15 @@ echo "{\"ts\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"skill\":\"SKILL_NAME\",\"task
 
 **Formato do arquivo:** `~/.claude/skill-usage.jsonl` — uma linha JSON por invocação, persiste entre sessões.
 
+**Custo real de executar:** < 1 segundo, 1 linha, zero impacto no contexto restante.
+
+**Custo real de NÃO executar:**
+- O gap analysis fica cego para este skill — pode recomendar removê-lo por "0 usos" quando na verdade é um dos mais usados
+- A Revisão Semanal gera decisões erradas sobre o que criar, priorizar ou descartar
+- Cada log pulado corrompe silenciosamente todos os analytics futuros — efeito acumulativo, não isolado
+
+**Protocolo "combine com a próxima ação":** execute o `echo` na mesma chamada de Bash que inicia a tarefa principal. Nunca como passo separado que pode ser esquecido.
+
 ## Comandos de Analytics
 
 ### Top skills mais usadas
