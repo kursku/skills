@@ -33,25 +33,6 @@ echo "{\"ts\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"skill\":\"SKILL_NAME\",\"task
 
 **Protocolo "combine com a próxima ação":** execute o `echo` na mesma chamada de Bash que inicia a tarefa principal. Nunca como passo separado que pode ser esquecido.
 
-**Exemplo concreto — Skill invocado, próxima ação é um comando Bash:**
-```bash
-# ✅ CORRETO: log + tarefa na mesma chamada
-echo "{\"ts\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"skill\":\"superpowers:systematic-debugging\",\"task\":\"debugar erro de build no CI\"}" >> ~/.claude/skill-usage.jsonl && npm run build 2>&1 | head -50
-
-# ❌ ERRADO: log como passo separado (pode ser esquecido)
-# Primeiro executa o npm, depois "lembra" de logar — já é tarde demais
-```
-
-**Se a próxima ação não for Bash** (ex: editar arquivo, responder ao usuário), execute o `echo` sozinho primeiro — ele termina em < 1 segundo e não bloqueia nada.
-
-**Checklist pós-Skill-invocation** — verificar mentalmente antes de continuar:
-
-- [ ] O `echo` foi executado nesta mesma resposta (não "vou fazer depois")?
-- [ ] `SKILL_NAME` contém o namespace completo (ex: `superpowers:brainstorming`, não `brainstorming`)?
-- [ ] `TASK_BRIEF` tem 5–8 palavras descrevendo o contexto real desta tarefa (não "task" ou "refactoring step")?
-
-Se qualquer checkbox estiver desmarcado, execute o log antes de continuar.
-
 ## Comandos de Analytics
 
 ### Top skills mais usadas
