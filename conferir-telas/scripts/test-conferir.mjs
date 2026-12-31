@@ -39,6 +39,10 @@ const pages = {
   "/pii-tarde": `<h1>Tarde</h1>`,
   "/pii-acento": `<h1>Acento</h1><p>joão.silva@exemplo.com.br</p><p>123.456.789–09</p><p>José@açaí.com</p>`,
   "/eco-acento": `<h1>Erro com dado acentuado</h1><script>throw new Error('falhou joão.silva@exemplo.com 123.456.789–09')</script>`,
+  "/spa": `<h1>Desvio atrasado da SPA</h1><script>setTimeout(()=>history.pushState(0,'','/login'),800)</script>`,
+  "/clica-e-sai": `<h1>Clique que leva ao login</h1><button id=sair onclick="history.pushState(0,'','/login')">Sair</button>`,
+  "/rpc": `<h1>Tela que lê por POST</h1><script>fetch('/api/rpc',{method:'POST'}).catch(()=>{})</script>`,
+  "/wssend": `<h1>Tela que pede dado por WebSocket</h1><script>const s=new WebSocket('ws://'+location.host+'/sock');s.onopen=()=>s.send('assina')</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -79,6 +83,15 @@ server.on("upgrade", (req, socket) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
+// API em outra origem, e uma porta onde ninguém atende.
+const api = http.createServer((req, res) => res.writeHead(500, { "access-control-allow-origin": "*" }).end("x"));
+await new Promise((r) => api.listen(0, "127.0.0.1", r));
+const morto = http.createServer();
+await new Promise((r) => morto.listen(0, "127.0.0.1", r));
+const foraDoAr = `http://127.0.0.1:${morto.address().port}`;
+await new Promise((r) => morto.close(r));
+pages["/outra500"] = `<h1>API de outra origem com erro</h1><script>fetch('http://127.0.0.1:${api.address().port}/e500')</script>`;
+pages["/apifora"] = `<h1>API de outra origem fora do ar</h1><script>fetch('${foraDoAr}/x').catch(()=>{})</script>`;
 const dir = mkdtempSync(join(tmpdir(), "conferir-teste-"));
 
 async function run(config, password = "senha-certa", extra = []) {
@@ -136,8 +149,7 @@ try {
     ["/vazia", [], /vazia/i],
     ["/larga", [], /mais larga/i],
     ["/ok", [{ min: [".row", 3] }], /esperava pelo menos 3.*achei 2/i],
-    ["/ok", [{ see: "#nao-existe" }], /não apareceu/i],
-    ["/ok", [{ digitar: "x" }], /passo desconhecido/i]
+    ["/ok", [{ see: "#nao-existe" }], /não apareceu/i]
   ]) {
     r = await run(screen(path, steps));
     assert.equal(r.code, 1, `${path}: ${r.out}`);
@@ -262,9 +274,40 @@ try {
   });
   await browser.close();
 
+  // Falso "passou" (achados 12-17).
+  const naoConferido = async (config, texto, password) => {
+    const r = await run(config, password);
+    assert.equal(r.code, 2, r.out);
+    if (texto) assert.match(r.out, texto);
+  };
+  const reprova = async (config, texto) => {
+    const r = await run(config);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, texto);
+  };
+  const tela = (extra) => ({ login, stepTimeout: 1500, screens: [{ name: "t", path: "/ok", ...extra }] });
+  await caso("12 only com erro de digitação", () => naoConferido(tela({ only: "celuar" }), /only/));
+  await caso("13 500 de outra origem", () => reprova(screen("/outra500"), /500 GET .*\/e500/));
+  await caso("13 API fora do ar", () => reprova(screen("/apifora"), /sem resposta GET/));
+  await caso("14 desvio atrasado", () => reprova(screen("/spa"), /foi parar em \/login/));
+  await caso("14 desvio depois de um passo", () => reprova(screen("/clica-e-sai", [{ click: "#sair" }]), /foi parar em \/login/));
+  await caso("15 login.ok que já existe no login", () => naoConferido({ ...screen("/ok"), login: { ...login, ok: "h1" } }, /rota de login/, "senha-errada"));
+  await caso("16 tela sem path", () => naoConferido(tela({ path: undefined }), /path/));
+  await caso("16 steps escrito errado", () => naoConferido(tela({ stpes: [{ see: "#x" }] }), /stpes/));
+  await caso("16 passo desconhecido", () => naoConferido(tela({ steps: [{ digitar: "x" }] }), /passo desconhecido/));
+  await caso("16 campo desconhecido na raiz", () => naoConferido({ ...screen("/ok"), blockget: ["/pdf/"] }, /blockget/));
+  await caso("17 bloqueio reprova", () => reprova(screen("/rpc"), /bloqueado pela trava: POST \/api\/rpc/));
+  await caso("17 envio por WebSocket reprova", () => reprova(screen("/wssend"), /bloqueado pela trava: WEBSOCKET/));
+  await caso("17 allowBlocked por tela", async () => {
+    const r = await run({ ...screen("/ok"), screens: [{ name: "r", path: "/rpc", allowBlocked: true }] });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(escritas(), []);
+  });
+
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {
   server.closeAllConnections();
   server.close();
+  api.close();
 }
