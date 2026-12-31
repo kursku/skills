@@ -456,6 +456,16 @@ try {
     assert.equal(r.code, 1, r.out);
     assert.doesNotMatch(r.out, /conferente-sete|a\\?"b-/);
   });
+  await caso("H4 usuário e senha em erro de formulário", async () => {
+    const user = "conta de conferência~";
+    const password = "cofre +~ senha-certa";
+    const encoded = new URLSearchParams({ user, password });
+    pages["/eco-formulario"] = `<h1>Falha de validação do formulário</h1><script>throw new Error(${JSON.stringify(String(encoded))})</script>`;
+    const r = await run(screen("/eco-formulario"), password, [], user);
+    assert.equal(r.code, 1);
+    assert.ok(r.out.includes("erro de JavaScript"));
+    assert.ok(!r.out.includes(String(encoded).split("&")[0]), "o usuário do formulário apareceu na saída");
+  });
   await caso("R4 usuário e senha no endereço", async () => {
     const comSenha = baseUrl.replace("//", "//conta:Segredo!2026@");
     for (const r of [await run({ ...screen("/ok"), baseUrl: comSenha }), await run(screen("/ok"), "senha-certa", ["--url", comSenha])]) {

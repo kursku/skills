@@ -42,7 +42,12 @@ const READ_LOGIN = [
   "@{ user = $saved.UserName; password = $saved.GetNetworkCredential().Password } | ConvertTo-Json -Compress"
 ].join("; ");
 
-const forms = (secret) => [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)];
+const forms = (secret) => [
+  secret,
+  encodeURIComponent(secret),
+  new URLSearchParams([["", secret]]).toString().slice(1),
+  JSON.stringify(secret).slice(1, -1)
+];
 const clean = (text) =>
   secrets
     .flatMap(forms)
