@@ -36,7 +36,7 @@ Fica na raiz do projeto e vai para o git. Campo desconhecido, texto vazio, regex
 | `baseUrl` | `https` (ou `http` em `localhost`), sem usuário e senha no endereço |
 | `login` | Omita se o app não tem login. `path` precisa ser do mesmo endereço do `baseUrl` |
 | `login.request` | Obrigatório com `login`. Regex do endereço que recebe a senha. Libera **um** POST, depois do clique, para o endereço do `baseUrl`. Se a autenticação fica em outro domínio, comece a regex com `^https://` e esse domínio |
-| `login.ok` | Algo que **não existe** antes do envio e aparece depois de entrar. Se já existir antes: sai 2. Se não aparecer: sai 1 |
+| `login.ok` | Algo que **não existe** antes do envio e aparece depois de entrar. Se já existir antes: sai 2. O POST autorizado deve responder com status 2xx ou 3xx, e o seletor deve ficar visível. Se alguma dessas condições falhar: sai 1 |
 | `dismiss` | Botões que fecham tour, aviso de cookies ou modal de primeiro acesso. A conta abre sempre num navegador novo |
 | `blockGet` | Regex de GET que não pode acontecer, direto ou por redirecionamento. Ignora maiúsculas e percent-encoding. Com `blockGet`, conexões `EventSource` também são barradas |
 | `allowPost` | Regex de POST que só lê. Ex.: `"^https://api\\.exemplo\\.com/busca$"` |

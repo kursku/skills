@@ -106,6 +106,7 @@ const server = http.createServer((req, res) => {
   if (path === "/rok") return send(302, "", { location: "/dado" });
   if (path === "/lento6") return setTimeout(() => send(200, "ok"), 6_000);
   if (path === "/pendurado") return; // nunca responde
+  if (req.url === "/dado?pedido=2") return;
   if (path === "/api/quebrada") return send(500, "erro");
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
@@ -574,6 +575,23 @@ try {
   });
   await caso("R9 WebSocket barrado aparece mesmo sem envio", () => reprova(screen("/so-recebe"), /bloqueado pela trava: WEBSOCKET/));
   await caso("R9 consulta cancelada pelo app", () => reprova(screen("/desiste"), /cancelado sem resposta.*\/pendurado/));
+
+  pages["/consultas-distintas"] = `<h1>Consulta de dois pedidos</h1><script>
+    fetch('/dado?pedido=1');
+    fetch('/dado?pedido=2',{signal:AbortSignal.timeout(300)}).catch(()=>{});
+  </script>`;
+  await caso("H1 consulta cancelada com outra query respondida", () =>
+    reprova(screen("/consultas-distintas"), /cancelado sem resposta.*\/dado/)
+  );
+
+  pages["/pub-login-sem-envio"] = `<h1>Entrar no sistema</h1><input name=email><input type=password>
+    <button onclick="document.body.insertAdjacentHTML('beforeend','<nav>Menu</nav>')">Entrar</button>`;
+  await caso("H1 menu de login aparece sem envio", () => reprova({
+    login: { ...login, path: "/pub-login-sem-envio", ok: "nav" },
+    stepTimeout: 1500,
+    screens: [{ name: "painel", path: "/pub-login-sem-envio", only: "computador" }]
+  }, /FALHOU +login/));
+
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {

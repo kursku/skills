@@ -225,6 +225,7 @@ async function main() {
     // loggingIn cobre a tela de login inteira; loginOpen, o único envio da senha.
     let loggingIn = false;
     let loginOpen = false;
+    let loginRequest;
     let blocked = [];
     let problems = [];
     const isRead = (method) => ["GET", "HEAD", "OPTIONS"].includes(method);
@@ -252,7 +253,10 @@ async function main() {
       // Durante o login, a página não troca de endereço.
       const leaves = loggingIn && request.isNavigationRequest() && request.frame() === page.mainFrame() && new URL(url).origin !== base.origin;
       if ((leaves && !isLogin(method, url)) || !allowed(method, url)) return block(route, method, url);
-      if (isLogin(method, url)) loginOpen = false;
+      if (isLogin(method, url)) {
+        loginRequest = request;
+        loginOpen = false;
+      }
       // Leitura só pode escapar por redirecionamento se existir blockGet.
       if (isRead(method) && !config.blockGet?.length) return route.continue();
       // Fluxo sem fim não dá para buscar aqui.
@@ -360,16 +364,17 @@ async function main() {
     };
     // Cancelado pelo app (timeout) sem que nada no mesmo endereço respondesse.
     const answered = new Set();
-    const aborted = new Set();
+    const aborted = new Map();
+    const requestKey = (request) => `${request.method()} ${request.url()}`;
     context.on("response", (response) => {
-      answered.add(`${response.request().method()} ${where(response.url())}`);
+      answered.add(requestKey(response.request()));
       if (response.status() >= 400) problems.push(`resposta ${response.status()} ${response.request().method()} ${where(response.url())}`);
     });
     context.on("requestfailed", (request) => {
       pending.delete(request);
       const why = request.failure()?.errorText ?? "";
       // Cancelamento é julgado no fim da tela; o que a trava barrou é contado à parte.
-      if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.add(`${request.method()} ${where(request.url())}`);
+      if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.set(requestKey(request), request);
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
     });
 
@@ -389,6 +394,7 @@ async function main() {
     if (login) {
       loggingIn = true;
       let entered;
+      let accepted;
       try {
         await page.goto(new URL(login.path, base).href);
         if (new URL(page.url()).origin !== base.origin) throw new Error("o login redirecionou para outro endereço");
@@ -396,9 +402,16 @@ async function main() {
         await page.locator(login.password).fill(credential.password, { timeout: stepTimeout });
         // Se login.ok já está na tela de login, ele não prova que o login entrou.
         if (await page.locator(login.ok).count()) throw new NotChecked(`configuração inválida: login.ok (${login.ok}) já existe antes do envio do login`);
+        const submission = context.waitForEvent("response", {
+          predicate: (response) => response.request() === loginRequest && response.status() >= 200 && response.status() < 400,
+          timeout: stepTimeout
+        }).then(() => true, () => false);
         loginOpen = true;
         await page.locator(login.submit).first().click({ timeout: stepTimeout });
-        entered = await page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout }).then(() => true, () => false);
+        [accepted, entered] = await Promise.all([
+          submission,
+          page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout }).then(() => true, () => false)
+        ]);
       } catch (error) {
         if (error instanceof NotChecked) throw error;
         // A mensagem do Playwright pode repetir o valor digitado: só a primeira linha.
@@ -407,8 +420,9 @@ async function main() {
       }
       loggingIn = false;
       loginOpen = false;
-      if (!entered) {
-        console.log(`FALHOU  login em ${base.host}: login.ok não apareceu depois do envio`);
+      if (!accepted || !entered) {
+        const reason = accepted ? "login.ok não apareceu depois do envio" : "o POST autorizado de login não teve resposta de sucesso";
+        console.log(`FALHOU  login em ${base.host}: ${reason}`);
         for (const problem of new Set([...problems, ...blocked.map((entry) => `bloqueado pela trava: ${clean(entry)}`)])) console.log(`    - ${problem}`);
         return 1;
       }
@@ -463,7 +477,9 @@ async function main() {
           if (error instanceof NotChecked) throw error;
           broken.push(clean(error.message.split("\n")[0]));
         }
-        for (const entry of aborted) if (!answered.has(entry)) problems.push(`pedido cancelado sem resposta: ${entry}`);
+        for (const [key, request] of aborted) {
+          if (!answered.has(key)) problems.push(`pedido cancelado sem resposta: ${request.method()} ${where(request.url())}`);
+        }
         const found = [...broken, ...new Set(problems)].filter((problem) => broken.includes(problem) || !matches(config.ignore, problem));
         const held = [...new Set(blocked)].map(clean);
         // Tela que lê por POST passaria vazia: o bloqueio reprova. O ignore não o esconde.
