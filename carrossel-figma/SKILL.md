@@ -10,7 +10,7 @@ Entrada: briefing com lâminas (título, apoio, CTA), em geral `outputs/*.md` da
 ## Antes de tocar no arquivo
 
 1. Carregue `figma:figma-use` e `figma:figma-generate-design`; `create_session` com o fileKey.
-2. Template base: arquivo `7GBrwmQU3Oa4DmmmPhhlXF`. Modelo aprovado = fileira `bastidor-ia-A-01..08` na página "Carrossel — agente de marketing" (`2031:50`; imagem na lâmina inteira). Variações de referência (imagem no topo, imagem em moldura) na página "Modelos de carrossel — referência" (`2041:50`). Duplique a fileira inteira para uma página nova; nunca edite o modelo.
+2. Template base: o arquivo de templates do carrossel (fileKey e ids dos nós no vault, `wiki/brand-design.md`). Modelo aprovado = fileira `bastidor-ia-A-01..08` na página "Carrossel — agente de marketing" (imagem na lâmina inteira). Variações de referência (imagem no topo, imagem em moldura) na página "Modelos de carrossel — referência". Duplique a fileira inteira para uma página nova; nunca edite o modelo.
 3. Posicione a cópia abaixo de tudo que existe na página (some `height` + 200 ao maior `y + height`). Fileira encostada em outra sobrepõe texto.
 
 ## Texto
@@ -23,7 +23,7 @@ Antes de montar, passe todo texto das lâminas e da legenda pela skill `stop-slo
 - Único acento: azul `#1675F9`, só em numeração, contador, LED, seta, barra, tag, botão principal. Nunca título.
 - Verde-limão `#ABFA54` está aposentado. Âmbar `#E3A755` só dentro de imagem.
 - Space Grotesk (títulos Bold, corpo Regular/Medium). JetBrains Mono (labels, @, contador, números de resultado).
-- Cabeçalho: wordmark `Nick Bargiela.` em JetBrains Mono Bold com o ponto azul; contador `0N/08` azul. Rodapé `@nickbargiela`.
+- Cabeçalho: wordmark `Nick Bargiela.` em JetBrains Mono Bold com o ponto azul; contador `NN/10` azul. Rodapé `@nickbargiela`.
 - Use só fontes do Google. O servidor do MCP não tem fonte local (Helvetica Now, Fixture); texto com fonte ausente não edita.
 
 ## Layout
@@ -37,7 +37,7 @@ Antes de montar, passe todo texto das lâminas e da legenda pela skill `stop-slo
 
 ## Higgsfield
 
-Custo antes de gerar (`higgsfield generate cost`), ok do Nick antes de gastar. A conta é compartilhada com o bot do vault101: confira o saldo antes e depois e diga quem gastou.
+Custo antes de gerar (`higgsfield generate cost`), ok do Nick antes de gastar. Confira o saldo antes e depois.
 
 ## Conferir
 

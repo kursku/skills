@@ -35,3 +35,10 @@ _sickn33-antigravity-awesome-skills/
 .missing_in_repo.txt
 .skill_coverage_summary.json
 .tmp_skill_compare.ps1
+
+# BEGIN SKILLSHARE MANAGED - DO NOT EDIT
+_blader-humanizer/
+# END SKILLSHARE MANAGED
+
+# Eval scratch (autoresearch)
+skill-intelligence/_eval/
