@@ -112,6 +112,8 @@ async function runStep(page, step, timeout, settle) {
   }
 }
 
+const fileName = (name) => name.replace(/[^\p{L}\p{N}]+/gu, "-");
+
 // Nada roda com a configuração pela metade: um campo errado viraria um falso "passou".
 function validate(config) {
   const bad = (why) => {
@@ -131,7 +133,7 @@ function validate(config) {
     for (const field of fields) if (!text(config.login[field])) bad(`login.${field} é obrigatório`);
   }
   const list = (field) => {
-    const value = config[field] ?? [];
+    const value = config[field] === undefined ? [] : config[field];
     if (!Array.isArray(value) || !value.every(text)) bad(`${field} precisa ser uma lista de textos`);
     return value;
   };
@@ -151,10 +153,15 @@ function validate(config) {
   }
   if (config.stepTimeout !== undefined && !(Number.isFinite(config.stepTimeout) && config.stepTimeout > 0)) bad("stepTimeout é um número de milissegundos");
   if (!Array.isArray(config.screens)) bad("screens precisa ser uma lista");
+  const names = new Set();
   for (const screen of config.screens) {
     only(screen, ["name", "path", "steps", "only", "landsOn"], "tela");
     if (!text(screen.name)) bad("toda tela precisa de name");
     const where = `tela ${screen.name}`;
+    // Dois nomes que viram o mesmo arquivo apagariam um print com o outro.
+    const file = fileName(screen.name).toLowerCase();
+    if (names.has(file)) bad(`${where}: outra tela já usa o mesmo nome de arquivo`);
+    names.add(file);
     if (!text(screen.path) || !screen.path.startsWith("/") || screen.path.startsWith("//")) bad(`${where}: path precisa começar com /`);
     if (screen.only !== undefined && !Object.hasOwn(viewports, screen.only)) bad(`${where}: only é "computador" ou "celular"`);
     if (screen.steps !== undefined && !Array.isArray(screen.steps)) bad(`${where}: steps precisa ser uma lista`);
@@ -193,7 +200,7 @@ async function main() {
   const hostName = base.hostname.replace(/^\[|\]$/g, "").replace(/[^\p{L}\p{N}.-]/gu, "_");
   const { login, mask = [], stepTimeout = 15_000 } = config;
   const matches = (list = [], text) => list.some((pattern) => new RegExp(pattern).test(text));
-  const screens = config.screens.filter((screen) => !args.so || screen.name === args.so);
+  const screens = config.screens.filter((screen) => args.so === undefined || screen.name === args.so);
   if (login && new URL(login.path, base).origin !== base.origin) {
     throw new NotChecked("a página de login precisa ficar no mesmo endereço do baseUrl");
   }
@@ -289,7 +296,8 @@ async function main() {
 
     await context.addInitScript(openShadow);
     context.on("page", (tab) => {
-      tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+      // Recusar o "sair da página?" impediria de abrir a próxima tela.
+      tab.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
       tab.on("pageerror", (error) => problems.push(`erro de JavaScript: ${clean(error.message)}`));
     });
     const page = await context.newPage();
@@ -328,6 +336,19 @@ async function main() {
       // Cancelado pelo app ou pela navegação, ou barrado pela trava (contado à parte).
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
     });
+
+    // Erro de sintaxe num seletor é configuração, não tela que falhou.
+    const selectors = [
+      ...mask,
+      ...(config.dismiss ?? []),
+      ...(login ? [login.user, login.password, login.submit, login.ok] : []),
+      ...screens.flatMap((screen) => (screen.steps ?? []).map((step) => step.see ?? step.absent ?? step.click ?? step.min[0]))
+    ];
+    for (const selector of selectors) {
+      await page.locator(selector).count().catch(() => {
+        throw new NotChecked(`configuração inválida: seletor inválido ${selector}`);
+      });
+    }
 
     if (login) {
       loggingIn = true;
@@ -412,7 +433,7 @@ async function main() {
         for (const problem of found) console.log(`    - ${problem}`);
         if (failed || args.prints) {
           mkdirSync(out, { recursive: true });
-          const file = join(out, `${device}-${screen.name.replace(/[^\p{L}\p{N}]+/gu, "-")}.png`);
+          const file = join(out, `${device}-${fileName(screen.name)}.png`);
           await takePrint(page, file, mask, secrets).then(
             () => console.log(`    print: ${file}`),
             () => console.log("    print não saiu")

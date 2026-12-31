@@ -66,6 +66,7 @@ const pages = {
   "/popup500": `<h1>Abre outra aba</h1><a target=_blank href="/api/quebrada">abrir</a>`,
   "/popup-erro": `<h1>Abre outra aba</h1><a target=_blank href="/excecao">abrir</a>`,
   "/tour-ver": `<h1>Tela com apresentação</h1><div id=tour style="position:fixed;inset:0;background:#fff">Bem-vindo<button onclick="tour.remove();document.body.insertAdjacentHTML('beforeend','<p id=conteudo>Conteúdo</p>')">Pular</button></div>`,
+  "/sujo": `<h1>Editor com alteração</h1><button id=editar>Editar</button><script>addEventListener('beforeunload',(e)=>{e.preventDefault();e.returnValue=''})</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -465,6 +466,30 @@ try {
   await caso("R6 login.path de outra origem", () =>
     naoConferido({ ...screen("/ok"), login: { ...login, path: "http://localhost:1/login" } }, /mesmo endereço/)
   );
+  // Rodada 2: configuração (agy 4, 25, 27, 29, 30, 32, 33).
+  for (const [nome, extra, texto] of [
+    ["R7 allowPost vazio", { allowPost: [""] }, /allowPost/],
+    ["R7 ignore vazio", { ignore: [""] }, /ignore/],
+    ["R7 blockGet null", { blockGet: null }, /blockGet/],
+    ["R7 seletor de mask inválido", { mask: ["[x"] }, /seletor inválido/],
+    ["R7 seletor de dismiss inválido", { dismiss: ["[x"] }, /seletor inválido/],
+    ["R7 seletor de passo inválido", { screens: [{ name: "t", path: "/ok", steps: [{ see: "button:has-text('a'" }] }] }, /seletor inválido/],
+    ["R7 nomes que dão o mesmo arquivo", { screens: [{ name: "Pedidos / A", path: "/ok" }, { name: "pedidos - a", path: "/ok" }] }, /mesmo nome/]
+  ]) {
+    await caso(nome, () => naoConferido({ ...screen("/ok"), ...extra }, texto));
+  }
+  await caso("R7 --so vazio não confere tudo", async () => {
+    const r = await run(screen("/ok"), "senha-certa", ["--so", ""]);
+    assert.equal(r.code, 2, r.out);
+  });
+  await caso("R7 aviso de alteração não salva não trava a próxima tela", async () => {
+    const r = await run({ ...screen("/ok"), screens: [{ name: "a", path: "/sujo", steps: [{ click: "#editar" }] }, { name: "b", path: "/ok" }] });
+    assert.equal(r.code, 0, r.out);
+  });
+  await caso("R7 dismiss em tela sem passo", async () => {
+    pages["/tour-mudo"] = `<h1>Tela com apresentação</h1><button id=pular onclick="this.remove();fetch('/api/quebrada')">Pular</button>`;
+    await reprova({ ...screen("/tour-mudo"), dismiss: ["#pular"] }, /500 GET \/api\/quebrada/);
+  });
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {
