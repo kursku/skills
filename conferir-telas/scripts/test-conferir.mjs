@@ -47,6 +47,16 @@ const pages = {
     function menu(){document.body.insertAdjacentHTML('beforeend','<nav>Menu do painel</nav>')}if(document.cookie.includes('s=1'))menu()</script>`,
   "/metodos": `<h1>Vários métodos</h1><script>for(const method of ['DELETE','PUT','PATCH','POST'])fetch('/api/itens',{method}).catch(()=>{})</script>`,
   "/metrica": `<h1>Tela que manda métrica</h1><script>fetch('/api/metrica',{method:'POST'}).catch(()=>{});fetch('/api/metrica',{method:'PUT'}).catch(()=>{})</script>`,
+  "/pub-dup": `<h1>Login que envia demais</h1><input name=email><input type=password><button onclick="entrar()">Entrar</button><script>
+    const envia=(url,method)=>fetch(url,{method,body:JSON.stringify(document.querySelector('[type=password]').value)}).catch(()=>{});
+    envia('/api/entrar','POST');
+    async function entrar(){for(const m of ['DELETE','PUT'])await envia('/api/entrar',m);await envia(window.EXTERNA+'/api/entrar','POST');
+    const r=await envia('/api/entrar','POST');await envia('/api/entrar','POST');document.body.insertAdjacentHTML('beforeend','<nav>Menu</nav>')}</script>`,
+  "/pub-get": `<h1>Formulário sem method</h1><form action="/entrar-get"><input name=email><input type=password name=senha><button>Entrar</button></form>`,
+  "/streams": `<h1>Outros tipos de socket</h1><script>
+    if(window.WebSocketStream)new WebSocketStream('ws://'+location.host+'/sock').opened.then(c=>c.writable.getWriter().write('grava'));
+    fetch('/tem-'+typeof WebTransport+'-'+typeof WebSocketStream)</script>`,
+  "/pdf-variantes": `<h1>PDF escrito de outro jeito</h1><script>fetch('/PDF/1');fetch('/%70df/2')</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -88,7 +98,12 @@ server.on("upgrade", (req, socket) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
 // API em outra origem, e uma porta onde ninguém atende.
-const api = http.createServer((req, res) => res.writeHead(500, { "access-control-allow-origin": "*" }).end("x"));
+const api = http.createServer((req, res) => {
+  if (req.method !== "OPTIONS") hits.push(`EXT ${req.method} ${req.url.split("?")[0]}`);
+  if (req.url === "/e500") return res.writeHead(500, { "access-control-allow-origin": "*" }).end("x");
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "access-control-allow-origin": "*" })
+    .end('<h1>Outro endereço</h1><input name=email><input type=password><button>Entrar</button>');
+});
 await new Promise((r) => api.listen(0, "127.0.0.1", r));
 const morto = http.createServer();
 await new Promise((r) => morto.listen(0, "127.0.0.1", r));
@@ -351,6 +366,32 @@ try {
     r = await run({ ...screen("/metodos"), allowWrite: ["/api/metrica$"] });
     assert.equal(r.code, 1, r.out);
     assert.deepEqual(escritas(), []);
+  });
+  // Rodada 2: escrita e senha (agy 2, 3, 7, 9, 10).
+  pages["/pub-dup"] = pages["/pub-dup"].replace("window.EXTERNA", `'http://127.0.0.1:${api.address().port}'`);
+  pages["/pub-foge"] = `<h1>Login que foge</h1><script>setTimeout(()=>location='http://127.0.0.1:${api.address().port}/externo',100)</script>`;
+  await caso("R3 só um POST, na mesma origem, depois do clique", async () => {
+    await run({ login: { ...login, path: "/pub-dup", ok: "nav" }, stepTimeout: 1500, screens: [{ name: "t", path: "/ok" }] });
+    assert.deepEqual(hits.filter((h) => h.includes("/api/entrar")), ["POST /api/entrar"]);
+  });
+  await caso("R3 senha não sai na URL", async () => {
+    const r = await run({ login: { ...login, path: "/pub-get", ok: "nav" }, stepTimeout: 1500, screens: [{ name: "t", path: "/ok" }] });
+    assert.ok(!hits.includes("GET /entrar-get"), `a senha foi na URL: ${hits}`);
+    assert.equal(r.code, 1, r.out);
+  });
+  await caso("R3 login não vai para outra origem", async () => {
+    const r = await run({ login: { ...login, path: "/pub-foge", ok: "nav" }, stepTimeout: 1500, screens: [{ name: "t", path: "/ok" }] });
+    assert.ok(!hits.some((h) => h.startsWith("EXT")), `saiu do app: ${hits}`);
+    assert.equal(r.code, 2, r.out);
+  });
+  await caso("R3 WebSocketStream e WebTransport desligados", async () => {
+    await run(screen("/streams"));
+    assert.ok(!hits.includes("WS frame"), "gravou por WebSocketStream");
+    assert.ok(hits.includes("GET /tem-undefined-undefined"), `${hits.filter((h) => h.includes("tem-"))}`);
+  });
+  await caso("R3 blockGet com maiúscula e percent-encoding", async () => {
+    await run({ ...screen("/pdf-variantes"), blockGet: ["/pdf/"] });
+    assert.ok(!hits.some((h) => /pdf\/|%70df\//i.test(h) && !h.includes("variantes")), `${hits}`);
   });
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");

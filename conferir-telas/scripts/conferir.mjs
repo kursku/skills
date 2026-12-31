@@ -25,6 +25,13 @@ class NotChecked extends Error {}
 
 // Senha em uso, apagada de tudo que o script imprime.
 const secrets = [];
+const decode = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
 // A saída vai só para este processo, nunca para o terminal.
 const READ_LOGIN = [
   "$ErrorActionPreference = 'Stop'",
@@ -184,14 +191,24 @@ async function main() {
   try {
     // Service worker escaparia da trava abaixo.
     const context = await browser.newContext({ serviceWorkers: "block", viewport: viewports.computador });
+    // loggingIn cobre a tela de login inteira; loginOpen, o único envio da senha.
     let loggingIn = false;
+    let loginOpen = false;
     let blocked = [];
     let problems = [];
     const isRead = (method) => ["GET", "HEAD", "OPTIONS"].includes(method);
-    const allowed = (method, url) =>
-      isRead(method)
-        ? !matches(config.blockGet, url)
-        : matches(config.allowWrite, url) || (method === "POST" && matches(config.allowPost, url)) || (loggingIn && matches([login.request], url));
+    // O servidor costuma ignorar caixa e percent-encoding: o blockGet também.
+    const heldRead = (url) => (config.blockGet ?? []).some((pattern) => [url, decode(url)].some((form) => new RegExp(pattern, "i").test(form)));
+    // Formulário enviado por GET leva a senha no endereço.
+    const leaks = (url) => Boolean(credential?.password) && decode(url.replaceAll("+", " ")).includes(credential.password);
+    // Sem origem explícita na regex, a senha só vai para o próprio app.
+    const isLogin = (method, url) =>
+      loginOpen && method === "POST" && matches([login.request], url) && (new URL(url).origin === base.origin || login.request.startsWith("^http"));
+    const allowed = (method, url) => {
+      if (leaks(url)) return false;
+      if (isRead(method)) return !heldRead(url);
+      return matches(config.allowWrite, url) || (method === "POST" && matches(config.allowPost, url)) || isLogin(method, url);
+    };
     const block = (route, method, url) => {
       blocked.push(`${method} ${new URL(url).pathname}`);
       return route.abort("blockedbyclient");
@@ -201,7 +218,10 @@ async function main() {
       const request = route.request();
       let url = request.url();
       let method = request.method();
-      if (!allowed(method, url)) return block(route, method, url);
+      // Durante o login, a página não troca de endereço.
+      const leaves = loggingIn && request.isNavigationRequest() && request.frame() === page.mainFrame() && new URL(url).origin !== base.origin;
+      if (leaves || !allowed(method, url)) return block(route, method, url);
+      if (isLogin(method, url)) loginOpen = false;
       // Leitura só pode escapar por redirecionamento se existir blockGet.
       if (isRead(method) && !config.blockGet?.length) return route.continue();
       // Fluxo sem fim não dá para buscar aqui.
@@ -234,6 +254,12 @@ async function main() {
     if (!config.allowWorkers) {
       await context.addInitScript(() => {
         for (const name of ["Worker", "SharedWorker"]) Object.defineProperty(window, name, { value: undefined });
+      });
+    }
+    // O routeWebSocket não alcança estes dois.
+    if (!config.allowWebSocket) {
+      await context.addInitScript(() => {
+        for (const name of ["WebSocketStream", "WebTransport"]) Object.defineProperty(window, name, { value: undefined });
       });
     }
     // Sem connectToServer, a página conversa com um socket de mentira.
@@ -275,6 +301,7 @@ async function main() {
         await page.locator(login.password).fill(credential.password, { timeout: stepTimeout });
         // Se login.ok já está na tela de login, ele não prova que o login entrou.
         if (await page.locator(login.ok).count()) throw new NotChecked(`configuração inválida: login.ok (${login.ok}) já existe antes do envio do login`);
+        loginOpen = true;
         await page.locator(login.submit).first().click({ timeout: stepTimeout });
         entered = await page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout }).then(() => true, () => false);
       } catch (error) {
@@ -284,6 +311,7 @@ async function main() {
         throw new NotChecked(`login não funcionou em ${base.host}: ${reason} ${[...new Set(problems)].join("; ")}`);
       }
       loggingIn = false;
+      loginOpen = false;
       if (!entered) {
         console.log(`FALHOU  login em ${base.host}: login.ok não apareceu depois do envio`);
         for (const problem of new Set([...problems, ...blocked.map((entry) => `bloqueado pela trava: ${clean(entry)}`)])) console.log(`    - ${problem}`);
