@@ -34,7 +34,6 @@ function cover({ patterns, secrets }) {
     "input,textarea,select{color:transparent!important;-webkit-text-fill-color:transparent!important}iframe:not([data-conferido]){visibility:hidden!important}"
   );
   const roots = new Set();
-  const pseudos = ["::before", "::after", "::marker"];
   const personal = (value) => secrets.some((secret) => value.includes(secret)) || regexes.some((regex) => value.search(regex) >= 0);
   const attributes = ["placeholder", "label", "alt"];
   const buttons = "input[type=button],input[type=submit],input[type=reset]";
@@ -72,23 +71,12 @@ function cover({ patterns, secrets }) {
     for (const field of root.querySelectorAll("input,textarea")) {
       if (!["checkbox", "radio", "button", "submit", "reset"].includes(field.type) && field.value && field.value !== "•••") field.value = "•••";
     }
-    if (root === document.body) {
-      // O conteúdo gerado pela raiz pode ser coberto sem esconder a tela inteira.
-      for (const element of [document.documentElement, document.body]) {
-        for (const pseudo of pseudos) {
-          if (personal(getComputedStyle(element, pseudo).content)) {
-            sheet.insertRule(`${element.localName}${pseudo}{content:none!important}`);
-          }
-        }
-      }
-    }
     for (const element of root.querySelectorAll("*")) {
       for (const name of attributes) {
         if (element.hasAttribute(name) && personal(element.getAttribute(name))) element.setAttribute(name, "•••");
       }
       if (element.matches(buttons) && personal(element.value)) element.value = "•••";
-      // O CSS desenha texto que não está na página: some com o elemento inteiro.
-      if (pseudos.some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
+      if (personal(getComputedStyle(element, "::marker").content)) {
         element.style.setProperty("visibility", "hidden", "important");
       }
       if (element.shadowRoot) run(element.shadowRoot);
@@ -108,17 +96,20 @@ function cover({ patterns, secrets }) {
     }
     if (personal(text)) return true;
     for (const element of root.querySelectorAll("*")) {
-      if (element.shadowRoot && exposed(element.shadowRoot)) return true;
+      if (element.shadowRoot) {
+        const result = exposed(element.shadowRoot);
+        if (result) return result;
+      }
+      // O pseudo-elemento pode aparecer fora da caixa do elemento que o gerou.
+      for (const pseudo of ["::before", "::after"]) {
+        if (personal(getComputedStyle(element, pseudo).content)) return "pseudo";
+      }
       if (element.checkVisibility({ visibilityProperty: true })) {
         if (attributes.some((name) => personal(element.getAttribute(name) ?? ""))) return true;
         if (element.matches("input:not([type=radio],[type=checkbox]),textarea") && personal(element.value)) return true;
       }
-      for (const pseudo of pseudos) {
-        const style = getComputedStyle(element, pseudo);
-        if (style.visibility !== "visible" || style.display === "none" || !personal(style.content)) continue;
-        const { width, height } = element.getBoundingClientRect();
-        if (width > 0 && height > 0) return true;
-      }
+      const marker = getComputedStyle(element, "::marker");
+      if (marker.visibility === "visible" && marker.display !== "none" && personal(marker.content)) return true;
     }
     return false;
   };
@@ -160,6 +151,7 @@ async function verify(page, rescan, options) {
       if (!rescan) throw new PrintNotChecked("quadro sem máscara durante o print");
     }
     if (exposed === undefined) throw new PrintNotChecked("quadro sem máscara");
+    if (exposed === "pseudo") throw new PrintNotChecked("dado pessoal em pseudo-elemento");
     if (exposed) throw new PersonalVisible("dado pessoal visível após a máscara");
   }
 }

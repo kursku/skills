@@ -59,7 +59,7 @@ const pages = {
   "/pdf-variantes": `<h1>PDF escrito de outro jeito</h1><script>fetch('/PDF/1');fetch('/%70df/2')</script>`,
   "/pii-curto": `<h1>Curtos</h1><p>fixo 3456-7890 ok</p><p>cel 987654321 ok</p><p>antigo 34567890 ok</p><p>(11) 98765\u20114321</p>`,
   "/pii-atributos": `<h1>Atributos</h1><input type=button value="Ligar (11) 98765-4321"><input type=submit value="Enviar para maria@teste.local"><input placeholder="123.456.789-00">
-    <select><option label="maria@teste.local">x</option></select><img src="/quebrada.png" alt="maria@teste.local"><span data-tel="(11) 98765-4321"></span><style>span::after{content:attr(data-tel)}</style>`,
+    <select><option label="maria@teste.local">x</option></select><img src="/quebrada.png" alt="maria@teste.local">`,
   "/oculto": `<h1>Linhas escondidas</h1><ul hidden><li class=row>A</li></ul>`,
   "/erro-em-6s": `<h1>Erro que demora</h1><div id=e></div><button id=carregar onclick="fetch('/lento6').then(()=>{e.innerHTML='<p class=erro>Falhou ao carregar</p>'})">Carregar</button>`,
   "/pendurada": `<h1>Consulta sem resposta</h1><script>fetch('/pendurado')</script>`,
@@ -376,12 +376,10 @@ try {
   await caso("R5 telefone de 8 e 9 dígitos", async () => {
     assert.doesNotMatch(await naCaptura("/pii-curto"), /3456|98765|4321/);
   });
-  await caso("R5 atributos e pseudo-elemento", async () => {
-    // Só o que aparece na tela: valor, dica, rótulo, texto alternativo e conteúdo de ::after visível.
+  await caso("R5 atributos", async () => {
     const visivel = () =>
       [...document.querySelectorAll("input,option,img")]
         .map((e) => [e.value, e.getAttribute("placeholder"), e.getAttribute("label"), e.getAttribute("alt")].join(" "))
-        .concat([...document.querySelectorAll("span")].filter((e) => getComputedStyle(e).visibility !== "hidden").map((e) => getComputedStyle(e, "::after").content))
         .join(" ");
     assert.doesNotMatch(await naCaptura("/pii-atributos", null, visivel), /98765|@teste|456\.789/);
   });
@@ -403,18 +401,10 @@ try {
     }));
   });
   await caso("R4 pseudo-elementos de html e body", async () => {
-    pages["/pii-raiz"] = `<h1>Tela</h1><style>
-      html::before, body::before { content: "antes@teste.local" }
-      html::after, body::after { content: "depois@teste.local" }
-    </style>`;
-    const visible = await naCaptura("/pii-raiz", null, () => {
-      const content = [document.documentElement, document.body].flatMap((element) =>
-        ["::before", "::after"].map((pseudo) => getComputedStyle(element, pseudo).content)
-      );
-      return { content: content.join(" "), heading: getComputedStyle(document.querySelector("h1")).visibility };
-    });
-    semDado(visible.content);
-    assert.equal(visible.heading, "visible");
+    for (const selector of ["html::before", "body::after"]) {
+      pages["/pii-raiz"] = `<h1>Tela</h1><style>${selector}{content:"raiz@teste.local"}</style>`;
+      await assert.rejects(naCaptura("/pii-raiz"), print.PrintNotChecked);
+    }
   });
   await caso("R4 shadow root aberto criado durante o print", async () => {
     pages["/pii-shadow-tarde"] = `<h1>Tela</h1><div id=a></div>`;
@@ -431,9 +421,8 @@ try {
       <script>document.body.id="app"</script>`;
     const r = await comPrint("/pii-important", "important");
     semArquivo("important");
-    assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /FALHOU +computador +important/);
-    assert.match(r.out, /dado pessoal visível após a máscara/);
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*pseudo-elemento/);
     assert.doesNotMatch(r.out, /ana@|passou/);
   });
   await caso("R5print attr(data-email) definido depois da primeira varredura", async () => {
@@ -441,22 +430,21 @@ try {
     const definir = () => {
       document.querySelector("span").dataset.email = "ana@example.com";
     };
-    await assert.rejects(naCaptura("/pii-attr", null, null, definir), /dado pessoal visível após a máscara/);
-    await assert.rejects(naCaptura("/pii-attr", definir), /dado pessoal visível após a máscara/);
+    await assert.rejects(naCaptura("/pii-attr", null, null, definir), print.PrintNotChecked);
+    await assert.rejects(naCaptura("/pii-attr", definir), print.PrintNotChecked);
   });
-  await caso("R5print nova varredura cobre mudança via CSSOM antes do print", async () => {
+  await caso("R5print mudança via CSSOM antes do print impede a captura", async () => {
     pages["/pii-cssom"] = '<h1>Contato</h1><style></style>';
-    const content = await naCaptura("/pii-cssom", null, () => getComputedStyle(document.body, "::after").content, () => {
+    await assert.rejects(naCaptura("/pii-cssom", null, null, () => {
       document.querySelector("style").sheet.insertRule('body::after{visibility:hidden;content:"ana@example.com"}');
-    });
-    assert.equal(content, "none");
+    }), print.PrintNotChecked);
   });
   await caso("R5print pseudo visível em shadow aberto dentro de iframe", async () => {
     pages["/pii-interno"] = `<div id=a></div><script>
       a.attachShadow({mode:"open"}).innerHTML='<style>#x::before{visibility:visible!important;content:"123.456.789-00"}</style><span id=x></span>'
     </script>`;
     pages["/pii-externo"] = '<iframe src="/pii-interno"></iframe>';
-    await assert.rejects(naCaptura("/pii-externo"), /dado pessoal visível após a máscara/);
+    await assert.rejects(naCaptura("/pii-externo"), print.PrintNotChecked);
   });
   await caso("R5print valor de botão alterado durante a captura", async () => {
     pages["/pii-botao"] = '<h1>Contato</h1><input type=checkbox value="98765-4321">';
@@ -468,16 +456,18 @@ try {
     pages["/pii-visivel"] = '<p>ana<span hidden>!</span>@example.com</p>';
     await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
   });
-  await caso("R6pseudo pseudo-elementos ocultos ou sem área permitem o print", async () => {
-    pages["/pii-oculta"] = `<h1>Contatos ocultos</h1>
-      <style>span::before,span::after{content:attr(data-email)}</style>
-      <span style="display:none"></span><div hidden><span></span></div>
-      <span style="visibility:hidden"></span><div style="visibility:hidden"><span></span></div>
-      <span style="display:block;width:0;height:0;overflow:hidden"></span>`;
-    const seen = await naCaptura("/pii-oculta", () => {
-      for (const span of document.querySelectorAll("span")) span.dataset.email = "oculto@teste.local";
-    });
-    assert.match(seen, /Contatos ocultos/);
+  await caso("R7pseudo ::before fixo em caixa de tamanho zero impede o print", async () => {
+    pages["/pii-fixo"] = `<h1>Contatos</h1><div></div>
+      <style>div{width:0;height:0}div::before{position:fixed;visibility:visible;content:"ana@teste.local"}</style>`;
+    const r = await comPrint("/pii-fixo", "fixo");
+    semArquivo("fixo");
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*pseudo-elemento/);
+    assert.doesNotMatch(r.out, /ana@/);
+  });
+  await caso("R7pseudo ::after oculto impede o print", async () => {
+    pages["/pii-oculta"] = '<h1>Contatos</h1><span hidden></span><style>span::after{content:"oculto@teste.local"}</style>';
+    await assert.rejects(naCaptura("/pii-oculta"), print.PrintNotChecked);
   });
   await caso("R6frame iframe criado após a máscara recebe cobertura antes do print", async () => {
     const seen = await naCaptura("/pii-tarde", null, null, () => {
