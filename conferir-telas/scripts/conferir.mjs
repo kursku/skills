@@ -506,7 +506,9 @@ async function main() {
         const failed = found.length > 0;
         if (failed) failures++;
         if (printProblem) uncheckedPrints++;
-        const status = failed ? "FALHOU" : printProblem ? "NÃO CONFERIDO" : "passou";
+        let status = "passou";
+        if (printProblem) status = "NÃO CONFERIDO";
+        if (failed) status = "FALHOU";
         console.log(`${status}  ${device}  ${screen.name}${!failed && printProblem ? `: print: ${printProblem}` : ""}`);
         for (const problem of found) console.log(`    - ${problem}`);
         if (failed && printProblem) console.log(`    NÃO CONFERIDO: print: ${printProblem}`);
@@ -517,7 +519,9 @@ async function main() {
     if (failures) console.log(`\n${failures} falha(s) em ${base.host}.`);
     if (uncheckedPrints) console.log(`\n${uncheckedPrints} print(s) sem conferir em ${base.host}.`);
     if (!failures && !uncheckedPrints) console.log(`\nTodas as telas passaram em ${base.host}.`);
-    return failures ? 1 : uncheckedPrints ? 2 : 0;
+    if (failures) return 1;
+    if (uncheckedPrints) return 2;
+    return 0;
   } finally {
     await browser.close();
   }
