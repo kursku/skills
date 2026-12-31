@@ -67,12 +67,26 @@ const pages = {
   "/popup-erro": `<h1>Abre outra aba</h1><a target=_blank href="/excecao">abrir</a>`,
   "/tour-ver": `<h1>Tela com apresentação</h1><div id=tour style="position:fixed;inset:0;background:#fff">Bem-vindo<button onclick="tour.remove();document.body.insertAdjacentHTML('beforeend','<p id=conteudo>Conteúdo</p>')">Pular</button></div>`,
   "/sujo": `<h1>Editor com alteração</h1><button id=editar>Editar</button><script>addEventListener('beforeunload',(e)=>{e.preventDefault();e.returnValue=''})</script>`,
+  "/pub-303": `<h1>Login que redireciona</h1><input name=email><input type=password><button onclick="fetch('/api/entrar303',{method:'POST',body:document.querySelector('[type=password]').value}).catch(()=>{}).then(()=>document.body.insertAdjacentHTML('beforeend','<nav>Menu</nav>'))">Entrar</button>`,
+  "/saida": `<h1>Envia ao sair</h1><script>addEventListener('pagehide',()=>{navigator.sendBeacon('/api/saida-beacon','x');fetch('/api/saida-keepalive',{method:'POST',keepalive:true,body:'x'});fetch('/api/saida-fetch',{method:'POST',body:'x'});fetch(new Request('/api/saida-request',{method:'POST',keepalive:true,body:'x'}))})</script>`,
+  "/depois-do-tempo": `<h1>Envio agendado</h1><script>if(window.fetchLater)fetchLater('/api/later',{method:'POST',body:'x',activateAfter:100})</script>`,
+  "/janela": `<h1>Envia por outra janela</h1><script>const p=window.open('about:blank');if(p)p.navigator.sendBeacon(location.origin+'/api/janela','x')</script>`,
+  "/so-recebe": `<h1>Só recebe por WebSocket</h1><p id=s>carregando dados</p><script>new WebSocket('ws://'+location.host+'/sock').onmessage=(e)=>s.textContent=e.data</script>`,
+  "/desiste": `<h1>App que desiste da consulta</h1><p>carregando dados</p><script>fetch('/pendurado',{signal:AbortSignal.timeout(300)}).catch(()=>{})</script>`,
+  "/pii-recarrega": `<h1>Quadro que recarrega</h1><iframe src="/pii-quadro"></iframe>`,
+  "/pii-quadro": `<p>ana@exemplo.com</p>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
   const path = req.url.split("?")[0];
+  if (!path.startsWith("/api/entrar")) req.on("data", (c) => c.includes("senha-certa") && hits.push(`VAZOU ${path}`));
   hits.push(`${req.method} ${path}`);
   const send = (code, body, headers = {}) => res.writeHead(code, { "content-type": "text/html; charset=utf-8", ...headers }).end(body);
+  if (path === "/api/entrar303") {
+    req.resume();
+    hits.push(`POST ${path}`);
+    return req.on("end", () => send(303, "", { location: `http://127.0.0.1:${api.address().port}/depois`, "set-cookie": "s=1; Path=/" }));
+  }
   if (path === "/login") return send(200, `<h1>Entrar no sistema</h1><input name=email><input type=password><button onclick="fetch('/api/entrar',{method:'POST',body:JSON.stringify([document.querySelector('[name=email]').value,document.querySelector('[type=password]').value])}).then(r=>{if(r.ok)location.href='/ok'})">Entrar</button>`);
   if (path === "/api/entrar") {
     let body = "";
@@ -111,6 +125,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
 // API em outra origem, e uma porta onde ninguém atende.
 const api = http.createServer((req, res) => {
+  req.on("data", (c) => c.includes("senha-certa") && hits.push("VAZOU outra origem"));
   if (req.method !== "OPTIONS") hits.push(`EXT ${req.method} ${req.url.split("?")[0]}`);
   if (req.url === "/e500") return res.writeHead(500, { "access-control-allow-origin": "*" }).end("x");
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "access-control-allow-origin": "*" })
@@ -315,6 +330,16 @@ try {
         .join(" ");
     assert.doesNotMatch(await naCaptura("/pii-atributos", null, visivel), /98765|@teste|456\.789/);
   });
+  await caso("R9 sem print se o quadro trocar no meio", async () => {
+    await assert.rejects(
+      naCaptura("/pii-recarrega", () => new Promise((done) => {
+        const frame = document.querySelector("iframe");
+        frame.onload = () => done();
+        frame.contentWindow.location.reload();
+      })),
+      /mudou durante o print/
+    );
+  });
   await browser.close();
 
   // Falso "passou" (achados 12-17).
@@ -490,6 +515,32 @@ try {
     pages["/tour-mudo"] = `<h1>Tela com apresentação</h1><button id=pular onclick="this.remove();fetch('/api/quebrada')">Pular</button>`;
     await reprova({ ...screen("/tour-mudo"), dismiss: ["#pular"] }, /500 GET \/api\/quebrada/);
   });
+  // Achados do review da rodada 2.
+  await caso("R9 corpo não segue o redirecionamento", async () => {
+    await run({ login: { ...login, path: "/pub-303", request: "/api/entrar303$", ok: "nav" }, stepTimeout: 1500, screens: [{ name: "t", path: "/ok" }] });
+    assert.ok(!hits.some((h) => h.startsWith("VAZOU")), `${hits}`);
+  });
+  await caso("R9 nada é enviado na saída da tela", async () => {
+    await run({ ...screen("/saida"), screens: [{ name: "a", path: "/saida" }, { name: "b", path: "/ok" }] });
+    assert.deepEqual(escritas(), []);
+  });
+  for (const [nome, path] of [["R9 fetchLater", "/depois-do-tempo"], ["R9 sendBeacon em janela about:blank", "/janela"]]) {
+    await caso(nome, async () => {
+      await run(screen(path));
+      assert.deepEqual(escritas(), []);
+    });
+  }
+  await caso("R9 login por formulário em outro domínio", async () => {
+    const fora = `http://127.0.0.1:${api.address().port}`;
+    pages["/pub-form-fora"] = `<h1>Login em outro domínio</h1><form method=post action="${fora}/auth"><input name=email><input type=password name=senha><button>Entrar</button></form>`;
+    await run({ login: { ...login, path: "/pub-form-fora", request: `^${fora}/auth$`, ok: "nav" }, stepTimeout: 1500, screens: [{ name: "t", path: "/ok" }] });
+    assert.ok(hits.includes("EXT POST /auth"), `${hits}`);
+  });
+  await caso("R9 ignore não esconde passo que falhou", async () => {
+    await reprova({ ...screen("/ok", [{ see: "#analytics" }]), ignore: ["analytics"] }, /não apareceu/);
+  });
+  await caso("R9 WebSocket barrado aparece mesmo sem envio", () => reprova(screen("/so-recebe"), /bloqueado pela trava: WEBSOCKET/));
+  await caso("R9 consulta cancelada pelo app", () => reprova(screen("/desiste"), /cancelado sem resposta.*\/pendurado/));
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {

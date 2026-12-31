@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+
 // Cobre dados pessoais antes do print. Nomes só saem com "mask" na configuração.
 export const PERSONAL = [
   /[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)+/gu, // e-mail
@@ -75,7 +77,17 @@ function cover({ patterns, secrets }) {
 
 export async function takePrint(page, file, mask, secrets = []) {
   const patterns = PERSONAL.map((regex) => [regex.source, regex.flags]);
-  // Se algum quadro não puder ser coberto, o erro sobe e não há print.
-  for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
-  await page.screenshot({ path: file, mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
+  // Quadro que troca de documento perde a máscara: nesse caso não há print.
+  let moved = false;
+  const onMove = () => (moved = true);
+  page.on("framenavigated", onMove);
+  try {
+    // Se algum quadro não puder ser coberto, o erro sobe e não há print.
+    for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
+    const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
+    if (moved) throw new Error("a página mudou durante o print");
+    writeFileSync(file, image);
+  } finally {
+    page.off("framenavigated", onMove);
+  }
 }

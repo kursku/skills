@@ -41,7 +41,7 @@ Fica na raiz do projeto e vai para o git. Campo desconhecido, texto vazio, regex
 | `blockGet` | Regex de GET que não pode acontecer, direto ou por redirecionamento. Ignora maiúsculas e percent-encoding. Com `blockGet`, conexões `EventSource` também são barradas |
 | `allowPost` | Regex de POST que só lê. Ex.: `"^https://api\\.exemplo\\.com/busca$"` |
 | `allowWrite` | Regex de envio (qualquer método) que **grava de verdade** e pode passar. Ancore com `^` e `$` |
-| `allowWebSocket` | `true` libera WebSocket. Só se ele não gravar nada |
+| `allowWebSocket` | `true` libera WebSocket. Só se ele não gravar nada. Sem isso, a tela que abre um WebSocket reprova |
 | `allowWorkers` | `true` liga Worker e SharedWorker. A trava **não** enxerga o que eles enviam: só se não gravarem nada |
 | `ignore` | Regex de problema conhecido e aceito. Explique o porquê no PR. Não esconde envio barrado |
 | `mask` | Seletores cobertos no print. Use para nomes de pessoas |
@@ -54,6 +54,10 @@ Fica na raiz do projeto e vai para o git. Campo desconhecido, texto vazio, regex
 **Conferido sozinho em toda tela:** resposta 400 ou maior e pedido sem resposta (de qualquer origem, em todas as abas), rede que não para (app com pedido sempre aberto: `ignore`), envio barrado, erro de JavaScript, tela vazia, desvio para outra página (depois de carregar e no fim dos passos) e, no celular, tela mais larga que o aparelho.
 
 Um envio que é redirecionado com 307 ou 308 é barrado, mesmo que o primeiro endereço esteja liberado.
+
+Passos e print olham só a aba principal; em aba nova, só erros e respostas. `ignore` não esconde passo que falhou nem desvio.
+
+Limite: com `blockGet`, um arquivo redirecionado (módulo ES, CSS) passa a resolver caminhos relativos pelo endereço antigo e pode dar 404.
 
 `see` de um título não prova que os dados chegaram: espere a lista **ou** o texto de lista vazia, e só então use `absent` para o erro.
 

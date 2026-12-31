@@ -245,13 +245,14 @@ async function main() {
       let method = request.method();
       // Durante o login, a página não troca de endereço.
       const leaves = loggingIn && request.isNavigationRequest() && request.frame() === page.mainFrame() && new URL(url).origin !== base.origin;
-      if (leaves || !allowed(method, url)) return block(route, method, url);
+      if ((leaves && !isLogin(method, url)) || !allowed(method, url)) return block(route, method, url);
       if (isLogin(method, url)) loginOpen = false;
       // Leitura só pode escapar por redirecionamento se existir blockGet.
       if (isRead(method) && !config.blockGet?.length) return route.continue();
       // Fluxo sem fim não dá para buscar aqui.
       if (request.resourceType() === "eventsource") return block(route, method, url);
       const headers = { ...request.headers() };
+      const wrote = !isRead(method);
       let response = await route.fetch({ maxRedirects: 0 });
       for (let hop = 0; hop < 10; hop++) {
         const status = response.status();
@@ -266,11 +267,17 @@ async function main() {
         if (!allowed(method, next.href)) return block(route, method, next.href);
         if (next.origin !== new URL(url).origin) delete headers.authorization;
         url = next.href;
+        if (wrote) {
+          delete headers["content-type"];
+          delete headers["content-length"];
+        }
         if (request.isNavigationRequest()) {
           const target = JSON.stringify(url).replaceAll("<", "\\u003c");
           return route.fulfill({ contentType: "text/html", body: `<script>location.replace(${target})</script>` });
         }
-        response = await route.fetch({ url, method, headers, maxRedirects: 0 });
+        response = wrote
+          ? await context.request.fetch(url, { method, headers, maxRedirects: 0 })
+          : await route.fetch({ url, method, headers, maxRedirects: 0 });
       }
       return route.abort();
     };
@@ -281,6 +288,22 @@ async function main() {
         for (const name of ["Worker", "SharedWorker"]) Object.defineProperty(window, name, { value: undefined });
       });
     }
+    // Caminhos que saem sem passar pela trava.
+    await context.addInitScript(() => {
+      // Envio agendado para depois não é interceptado.
+      Object.defineProperty(window, "fetchLater", { value: undefined });
+      // Sem keepalive e sem sendBeacon, o que a página manda ao sair morre com ela; antes disso a trava vê.
+      const send = window.fetch;
+      window.fetch = (input, init) => send(input, { ...init, keepalive: false });
+      Navigator.prototype.sendBeacon = function (url, body) {
+        window.fetch(url, { method: "POST", body, mode: "no-cors" }).catch(() => {});
+        return true;
+      };
+      // Uma janela nova em branco não recebe nada disto: a página não pode ficar com a referência.
+      const open = window.open.bind(window);
+      window.open = (url, target, features) =>
+        ["_self", "_top", "_parent"].includes(target) ? open(url, target, features) : open(url, "_blank", [features, "noopener"].filter(Boolean).join(","));
+    });
     // O routeWebSocket não alcança estes dois.
     if (!config.allowWebSocket) {
       await context.addInitScript(() => {
@@ -289,8 +312,10 @@ async function main() {
     }
     // Sem connectToServer, a página conversa com um socket de mentira.
     if (!config.allowWebSocket) {
+      // Conexão barrada também conta: a tela pode ficar esperando um dado que só viria por ela.
       await context.routeWebSocket(/.*/, (socket) => {
-        socket.onMessage(() => blocked.push(`WEBSOCKET ${new URL(socket.url()).pathname}`));
+        blocked.push(`WEBSOCKET ${new URL(socket.url()).pathname}`);
+        socket.onMessage(() => {});
       });
     }
 
@@ -327,13 +352,18 @@ async function main() {
         await page.waitForTimeout(100);
       }
     };
+    // Cancelado pelo app (timeout) sem que nada no mesmo endereço respondesse.
+    const answered = new Set();
+    const aborted = new Set();
     context.on("response", (response) => {
+      answered.add(`${response.request().method()} ${where(response.url())}`);
       if (response.status() >= 400) problems.push(`resposta ${response.status()} ${response.request().method()} ${where(response.url())}`);
     });
     context.on("requestfailed", (request) => {
       pending.delete(request);
       const why = request.failure()?.errorText ?? "";
-      // Cancelado pelo app ou pela navegação, ou barrado pela trava (contado à parte).
+      // Cancelamento é julgado no fim da tela; o que a trava barrou é contado à parte.
+      if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.add(`${request.method()} ${where(request.url())}`);
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
     });
 
@@ -389,7 +419,11 @@ async function main() {
         for (const tab of context.pages()) if (tab !== page) await tab.close();
         await page.goto("about:blank");
         pending.clear();
+        answered.clear();
+        aborted.clear();
         problems = [];
+        // Falha de passo ou de destino: o ignore não alcança.
+        const broken = [];
         blocked = [];
         const target = new URL(screen.path, base);
         checked++;
@@ -421,9 +455,10 @@ async function main() {
           if (device === "celular" && extra > 1) problems.push(`tela ${extra}px mais larga que o celular`);
         } catch (error) {
           if (error instanceof NotChecked) throw error;
-          problems.push(clean(error.message.split("\n")[0]));
+          broken.push(clean(error.message.split("\n")[0]));
         }
-        const found = [...new Set(problems)].filter((problem) => !matches(config.ignore, problem));
+        for (const entry of aborted) if (!answered.has(entry)) problems.push(`pedido cancelado sem resposta: ${entry}`);
+        const found = [...broken, ...new Set(problems)].filter((problem) => broken.includes(problem) || !matches(config.ignore, problem));
         const held = [...new Set(blocked)].map(clean);
         // Tela que lê por POST passaria vazia: o bloqueio reprova. O ignore não o esconde.
         found.push(...held.map((entry) => `bloqueado pela trava: ${entry}`));
@@ -436,7 +471,7 @@ async function main() {
           const file = join(out, `${device}-${fileName(screen.name)}.png`);
           await takePrint(page, file, mask, secrets).then(
             () => console.log(`    print: ${file}`),
-            () => console.log("    print não saiu")
+            (error) => console.log(`    print não saiu: ${clean(error.message.split("\n")[0])}`)
           );
         }
       }

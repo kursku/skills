@@ -5,7 +5,7 @@ description: Use when a web app was just published or deployed and its screens n
 
 # Conferir telas
 
-Você confere as telas, não a pessoa. O script abre o app publicado, entra com uma conta de conferência, passa pelas telas no computador e no celular e diz o que falhou. Fora o login e o que estiver em `allowPost` (só POST) ou `allowWrite`, o navegador barra POST, PUT, PATCH, DELETE e mensagem de WebSocket enviados pela página, e desliga Worker, SharedWorker, WebSocketStream e WebTransport. Um envio barrado reprova a tela.
+Você confere as telas, não a pessoa. O script abre o app publicado, entra com uma conta de conferência, passa pelas telas no computador e no celular e diz o que falhou. Fora o login e o que estiver em `allowPost` (só POST) ou `allowWrite`, o navegador barra POST, PUT, PATCH, DELETE e conexão WebSocket da página, e desliga Worker, SharedWorker, WebSocketStream, WebTransport, `fetchLater` e `keepalive`. Um envio barrado reprova a tela.
 
 ## Passos
 
