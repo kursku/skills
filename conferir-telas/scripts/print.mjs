@@ -137,19 +137,13 @@ async function coverFrame(frame, options) {
   }
 }
 
-async function verify(page, rescan, options) {
+async function verify(page, rescan) {
   await checkShadow(page);
   const check = (rescan) => window.__conferirPrint?.(rescan);
   for (const frame of page.frames()) {
-    const inspect = () => frame.evaluate(check, rescan).catch(() => {
+    const exposed = await frame.evaluate(check, rescan).catch(() => {
       throw new PrintNotChecked("não foi possível conferir o quadro");
     });
-    let exposed = await inspect();
-    if (exposed === undefined) {
-      await coverFrame(frame, options);
-      exposed = await inspect();
-      if (!rescan) throw new PrintNotChecked("quadro sem máscara durante o print");
-    }
     if (exposed === undefined) throw new PrintNotChecked("quadro sem máscara");
     if (exposed === "pseudo") throw new PrintNotChecked("dado pessoal em pseudo-elemento");
     if (exposed) throw new PersonalVisible("dado pessoal visível após a máscara");
@@ -160,20 +154,18 @@ export async function takePrint(page, file, mask, secrets = []) {
   const options = { patterns: PERSONAL.map((regex) => [regex.source, regex.flags]), secrets };
   // Quadro que troca de documento perde a máscara: nesse caso não há print.
   let moved = false;
-  const initial = page.frames();
-  let capturing = false;
-  const onMove = (frame) => {
-    if (capturing || initial.includes(frame)) moved = true;
+  const onMove = () => {
+    moved = true;
   };
   page.on("framenavigated", onMove);
   try {
     // Se algum quadro não puder ser coberto, o erro sobe e não há print.
-    for (const frame of initial) await coverFrame(frame, options);
-    await verify(page, true, options);
-    capturing = true;
+    for (const frame of page.frames()) await coverFrame(frame, options);
+    await verify(page, true);
+    if (moved) throw new PrintNotChecked("a página mudou durante o print");
     const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
-    if (!moved) await verify(page, false, options);
-    if (moved) throw new Error("a página mudou durante o print");
+    if (!moved) await verify(page, false);
+    if (moved) throw new PrintNotChecked("a página mudou durante o print");
     writeFileSync(file, image);
   } finally {
     page.off("framenavigated", onMove);

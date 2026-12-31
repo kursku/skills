@@ -340,11 +340,16 @@ try {
     const page = await context.newPage();
     await page.goto(baseUrl + path);
     if (aposMascara) {
-      const frame = page.mainFrame();
+      const frame = page.frames().at(-1);
       const evaluate = frame.evaluate.bind(frame);
+      let covered = false;
       frame.evaluate = async (...args) => {
+        if (args[1]?.patterns && covered) assert.fail("tentou cobrir o quadro de novo");
         const result = await evaluate(...args);
-        if (args[1]?.patterns) await evaluate(aposMascara);
+        if (args[1]?.patterns) {
+          covered = true;
+          await page.evaluate(aposMascara);
+        }
         return result;
       };
     }
@@ -469,14 +474,21 @@ try {
     pages["/pii-oculta"] = '<h1>Contatos</h1><span hidden></span><style>span::after{content:"oculto@teste.local"}</style>';
     await assert.rejects(naCaptura("/pii-oculta"), print.PrintNotChecked);
   });
-  await caso("R6frame iframe criado após a máscara recebe cobertura antes do print", async () => {
-    const seen = await naCaptura("/pii-tarde", null, null, () => {
+  await caso("R7frame iframe que navega após a máscara impede a captura", async () => {
+    await assert.rejects(naCaptura("/pii-recarrega", () => { throw new Error("chegou ao print"); }, null, () =>
+      new Promise((done) => {
+        const frame = document.querySelector("iframe");
+        frame.onload = () => done();
+        frame.contentWindow.location.reload();
+      })
+    ), /quadro sem máscara/);
+  });
+  await caso("R7frame iframe criado após a máscara impede o print", async () => {
+    await assert.rejects(naCaptura("/pii-tarde", null, null, () => {
       const frame = document.createElement("iframe");
       document.body.append(frame);
       frame.contentDocument.body.textContent = "tarde@teste.local";
-    });
-    assert.match(seen, /•/);
-    semDado(seen);
+    }), /quadro sem máscara/);
   });
   await caso("R6frame quadro sem corpo impede o print", async () => {
     pages["/pii-xml"] = '<h1>Componente externo</h1><iframe src="data:application/xml,%3Cdoc/%3E"></iframe>';
