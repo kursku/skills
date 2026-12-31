@@ -7,12 +7,24 @@ export const PERSONAL = [
   /(?<!\d)(?:9\s?)?\d{4}[\s\u2010-\u2015\u2212-]?\d{4}(?!\d)/gu // telefone sem DDD
 ];
 
-// Init script: sem isto a máscara não alcança shadow root fechado.
-export function openShadow() {
+// Instalar antes dos scripts do app, inclusive dos que guardam attachShadow.
+export function trackShadow() {
+  let closed = false;
+  Object.defineProperty(window, "__conferirClosedShadow", { get: () => closed });
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (options) {
-    return attach.call(this, { ...options, mode: "open" });
+    const root = attach.call(this, options);
+    if (root.mode === "closed") closed = true;
+    return root;
   };
+}
+
+export class ClosedShadow extends Error {}
+
+export async function checkShadow(page) {
+  for (const frame of page.frames()) {
+    if (await frame.evaluate(() => window.__conferirClosedShadow)) throw new ClosedShadow("shadow root fechado");
+  }
 }
 
 // Roda dentro de cada quadro e continua valendo para o que for desenhado depois.
@@ -86,7 +98,7 @@ function cover({ patterns, secrets }) {
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (options) {
     const root = attach.call(this, options);
-    run(root);
+    if (root.mode === "open") run(root);
     return root;
   };
   run(document.body);
@@ -100,9 +112,11 @@ export async function takePrint(page, file, mask, secrets = []) {
   page.on("framenavigated", onMove);
   try {
     // Se algum quadro não puder ser coberto, o erro sobe e não há print.
+    await checkShadow(page);
     for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
     const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
     if (moved) throw new Error("a página mudou durante o print");
+    await checkShadow(page);
     writeFileSync(file, image);
   } finally {
     page.off("framenavigated", onMove);

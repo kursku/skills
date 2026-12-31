@@ -34,7 +34,7 @@ const pages = {
   "/nav-ok": ``,
   "/eco": `<h1>Erro que repete a senha</h1><script>throw new Error('recusada a senha senha-certa do robô')</script>`,
   "/pii-shadow": `<h1>Shadow</h1><div id=a></div><div id=b></div><iframe srcdoc="<p>quadro@teste.local</p>"></iframe><script>
-    a.attachShadow({mode:'open'}).innerHTML='<p>(11) 98765-4321</p>';window.fechada=b.attachShadow({mode:'closed'});fechada.innerHTML='<p>fechada@teste.local</p>'</script>`,
+    a.attachShadow({mode:'open'}).innerHTML='<p>(11) 98765-4321</p>'</script>`,
   "/pii-partido": `<h1>Partido</h1><p><span>(11) </span><span>9</span><!-- --><span>8765-4321</span></p><p>maria<!-- -->@<!-- -->teste.local</p>`,
   "/pii-tarde": `<h1>Tarde</h1>`,
   "/pii-acento": `<h1>Acento</h1><p>joão.silva@exemplo.com.br</p><p>123.456.789–09</p><p>José@açaí.com</p>`,
@@ -330,14 +330,14 @@ try {
     for (const frame of page.frames()) {
       all += await frame.evaluate(() => {
         const read = (root) => [...root.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeName === "SCRIPT" ? "" : read(n))).join("") + (root.shadowRoot ? read(root.shadowRoot) : "");
-        return read(document.body) + (window.fechada?.textContent ?? "");
+        return read(document.body);
       });
     }
     return all;
   };
   async function naCaptura(path, antes, ler) {
     const context = await browser.newContext();
-    if (print.openShadow) await context.addInitScript(print.openShadow);
+    await context.addInitScript(print.trackShadow);
     const page = await context.newPage();
     await page.goto(baseUrl + path);
     const shot = page.screenshot.bind(page);
@@ -347,9 +347,12 @@ try {
       seen = ler ? await page.evaluate(ler) : await textoDaPagina(page);
       return shot(options);
     };
-    await print.takePrint(page, join(dir, "p.png"), []);
-    await context.close();
-    return seen;
+    try {
+      await print.takePrint(page, join(dir, "p.png"), []);
+      return seen;
+    } finally {
+      await context.close();
+    }
   }
   const semDado = (seen) => assert.doesNotMatch(seen, /98765|@teste|@exemplo|@açaí|456\.789/);
   await caso("8 shadow DOM e iframe", async () => semDado(await naCaptura("/pii-shadow")));
@@ -405,15 +408,30 @@ try {
     semDado(visible.content);
     assert.equal(visible.heading, "visible");
   });
-  await caso("R4 shadow roots abertos e fechados criados durante o print", async () => {
-    pages["/pii-shadow-tarde"] = `<h1>Tela</h1><div id=a></div><div id=b></div>`;
+  await caso("R4 shadow root aberto criado durante o print", async () => {
+    pages["/pii-shadow-tarde"] = `<h1>Tela</h1><div id=a></div>`;
     semDado(await naCaptura("/pii-shadow-tarde", async () => {
       const open = document.querySelector("#a").attachShadow({ mode: "open" });
-      window.fechada = document.querySelector("#b").attachShadow({ mode: "closed" });
-      open.innerHTML = "<p>aberto@teste.local</p>";
       await new Promise((done) => requestAnimationFrame(done));
-      window.fechada.innerHTML = "<p>fechado@teste.local</p>";
+      open.innerHTML = "<p>aberto@teste.local</p>";
     }));
+  });
+  const comPrint = (path, name) => run({ screens: [{ name, path, only: "computador" }] }, "senha-certa", ["--prints"]);
+  await caso("R5shadow raiz fechada continua fechada e impede o print", async () => {
+    pages["/pii-fechada"] = `<h1>Componente privado</h1><div id=a></div><script>
+      a.attachShadow({mode:"closed"}).textContent="privado@teste.local";
+      if (a.shadowRoot) throw new Error("raiz aberta indevidamente");
+    </script>`;
+    const r = await comPrint("/pii-fechada", "fechada");
+    assert.doesNotMatch(r.out, /indevidamente|privado@/);
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*shadow root fechado/);
+    assert.ok(!readdirSync(dir, { recursive: true }).some((file) => file.endsWith("computador-fechada.png")));
+  });
+  await caso("R5shadow raiz fechada criada durante a captura descarta a imagem", async () => {
+    await assert.rejects(naCaptura("/pii-tarde", () => {
+      document.body.appendChild(document.createElement("div")).attachShadow({ mode: "closed" });
+    }), /shadow root fechado/);
   });
   await browser.close();
 

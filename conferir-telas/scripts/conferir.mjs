@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { openShadow, PERSONAL, takePrint } from "./print.mjs";
+import { checkShadow, ClosedShadow, trackShadow, PERSONAL, takePrint } from "./print.mjs";
 
 let args;
 const OPTIONS = {
@@ -329,7 +329,7 @@ async function main() {
       });
     }
 
-    await context.addInitScript(openShadow);
+    await context.addInitScript(trackShadow);
     context.on("page", (tab) => {
       // Recusar o "sair da página?" impediria de abrir a próxima tela.
       tab.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
@@ -483,18 +483,25 @@ async function main() {
         const held = [...new Set(blocked)].map(clean);
         // Tela que lê por POST passaria vazia: o bloqueio reprova. O ignore não o esconde.
         found.push(...held.map((entry) => `bloqueado pela trava: ${entry}`));
+        let printStatus;
+        if (found.length || args.prints) {
+          mkdirSync(out, { recursive: true });
+          const file = join(out, `${device}-${fileName(screen.name)}.png`);
+          try {
+            await takePrint(page, file, mask, secrets);
+            printStatus = `print: ${file}`;
+          } catch (error) {
+            if (error instanceof ClosedShadow) throw new NotChecked(error.message);
+            printStatus = `print não saiu: ${clean(error.message.split("\n")[0])}`;
+          }
+        } else {
+          await checkShadow(page);
+        }
         const failed = found.length > 0;
         if (failed) failures++;
         console.log(`${failed ? "FALHOU" : "passou"}  ${device}  ${screen.name}`);
         for (const problem of found) console.log(`    - ${problem}`);
-        if (failed || args.prints) {
-          mkdirSync(out, { recursive: true });
-          const file = join(out, `${device}-${fileName(screen.name)}.png`);
-          await takePrint(page, file, mask, secrets).then(
-            () => console.log(`    print: ${file}`),
-            (error) => console.log(`    print não saiu: ${clean(error.message.split("\n")[0])}`)
-          );
-        }
+        if (printStatus) console.log(`    ${printStatus}`);
       }
     }
     if (!checked) throw new NotChecked("nenhuma tela foi executada");
