@@ -57,6 +57,9 @@ const pages = {
     if(window.WebSocketStream)new WebSocketStream('ws://'+location.host+'/sock').opened.then(c=>c.writable.getWriter().write('grava'));
     fetch('/tem-'+typeof WebTransport+'-'+typeof WebSocketStream)</script>`,
   "/pdf-variantes": `<h1>PDF escrito de outro jeito</h1><script>fetch('/PDF/1');fetch('/%70df/2')</script>`,
+  "/pii-curto": `<h1>Curtos</h1><p>fixo 3456-7890 ok</p><p>cel 987654321 ok</p><p>antigo 34567890 ok</p><p>(11) 98765\u20114321</p>`,
+  "/pii-atributos": `<h1>Atributos</h1><input type=button value="Ligar (11) 98765-4321"><input type=submit value="Enviar para maria@teste.local"><input placeholder="123.456.789-00">
+    <select><option label="maria@teste.local">x</option></select><img src="/quebrada.png" alt="maria@teste.local"><span data-tel="(11) 98765-4321"></span><style>span::after{content:attr(data-tel)}</style>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -264,7 +267,7 @@ try {
     }
     return all;
   };
-  async function naCaptura(path, antes) {
+  async function naCaptura(path, antes, ler) {
     const context = await browser.newContext();
     if (print.openShadow) await context.addInitScript(print.openShadow);
     const page = await context.newPage();
@@ -273,7 +276,7 @@ try {
     let seen;
     page.screenshot = async (options) => {
       if (antes) await page.evaluate(antes);
-      seen = await textoDaPagina(page);
+      seen = ler ? await page.evaluate(ler) : await textoDaPagina(page);
       return shot(options);
     };
     await print.takePrint(page, join(dir, "p.png"), []);
@@ -290,6 +293,18 @@ try {
   await caso("11 acento e travessão na saída", async () => {
     const r = await run(screen("/eco-acento"));
     assert.match(r.out, /falhou \[e-mail\] \[número\]/);
+  });
+  await caso("R5 telefone de 8 e 9 dígitos", async () => {
+    assert.doesNotMatch(await naCaptura("/pii-curto"), /3456|98765|4321/);
+  });
+  await caso("R5 atributos e pseudo-elemento", async () => {
+    // Só o que aparece na tela: valor, dica, rótulo, texto alternativo e conteúdo de ::after visível.
+    const visivel = () =>
+      [...document.querySelectorAll("input,option,img")]
+        .map((e) => [e.value, e.getAttribute("placeholder"), e.getAttribute("label"), e.getAttribute("alt")].join(" "))
+        .concat([...document.querySelectorAll("span")].filter((e) => getComputedStyle(e).visibility !== "hidden").map((e) => getComputedStyle(e, "::after").content))
+        .join(" ");
+    assert.doesNotMatch(await naCaptura("/pii-atributos", null, visivel), /98765|@teste|456\.789/);
   });
   await browser.close();
 

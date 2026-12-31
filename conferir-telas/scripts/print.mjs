@@ -1,7 +1,8 @@
 // Cobre dados pessoais antes do print. Nomes só saem com "mask" na configuração.
 export const PERSONAL = [
   /[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)+/gu, // e-mail
-  /\+?\d[\d\s().\/\u2010-\u2015\u2212-]{8,}\d/gu // telefone, CPF e outros números longos
+  /\+?\d[\d\s().\/\u2010-\u2015\u2212-]{8,}\d/gu, // telefone, CPF e outros números longos
+  /(?<!\d)(?:9\s?)?\d{4}[\s\u2010-\u2015\u2212-]?\d{4}(?!\d)/gu // telefone sem DDD
 ];
 
 // Init script: sem isto a máscara não alcança shadow root fechado.
@@ -21,12 +22,13 @@ function cover({ patterns, secrets }) {
     "input,textarea,select{color:transparent!important;-webkit-text-fill-color:transparent!important}iframe:not([data-conferido]){visibility:hidden!important}"
   );
   const roots = new Set();
+  const personal = (value) => secrets.some((secret) => value.includes(secret)) || regexes.some((regex) => value.search(regex) >= 0);
   const run = (root) => {
     if (!roots.has(root)) {
       roots.add(root);
       const host = root === document.body ? document : root;
       host.adoptedStyleSheets = [...host.adoptedStyleSheets, sheet];
-      observer.observe(root, { subtree: true, childList: true, characterData: true });
+      observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: ["placeholder", "label", "alt", "value"] });
       for (const frame of root.querySelectorAll("iframe")) frame.dataset.conferido = "";
     }
     // O dado pode estar partido em vários nós: procura no texto junto e apaga o trecho em cada nó.
@@ -53,9 +55,19 @@ function cover({ patterns, secrets }) {
       if (data !== node.data) node.data = data;
     }
     for (const field of root.querySelectorAll("input,textarea")) {
-      if (!["checkbox", "radio", "button", "submit"].includes(field.type) && field.value && field.value !== "•••") field.value = "•••";
+      if (!["checkbox", "radio", "button", "submit", "reset"].includes(field.type) && field.value && field.value !== "•••") field.value = "•••";
     }
-    for (const element of root.querySelectorAll("*")) if (element.shadowRoot) run(element.shadowRoot);
+    for (const element of root.querySelectorAll("*")) {
+      for (const name of ["placeholder", "label", "alt"]) {
+        if (element.hasAttribute(name) && personal(element.getAttribute(name))) element.setAttribute(name, "•••");
+      }
+      if (element.matches("input[type=button],input[type=submit],input[type=reset]") && personal(element.value)) element.value = "•••";
+      // O CSS desenha texto que não está na página: some com o elemento inteiro.
+      if (["::before", "::after"].some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
+        element.style.setProperty("visibility", "hidden", "important");
+      }
+      if (element.shadowRoot) run(element.shadowRoot);
+    }
   };
   const observer = new MutationObserver(() => [...roots].forEach(run));
   run(document.body);

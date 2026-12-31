@@ -50,6 +50,7 @@ const clean = (text) =>
     .replace(/\?[^\s"')]+/g, "?…")
     .replace(PERSONAL[0], "[e-mail]")
     .replace(PERSONAL[1], "[número]")
+    .replace(PERSONAL[2], "[número]")
     .replace(/\s+/g, " ")
     .slice(0, 220);
 
