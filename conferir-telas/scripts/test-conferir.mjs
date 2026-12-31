@@ -335,11 +335,20 @@ try {
     }
     return all;
   };
-  async function naCaptura(path, antes, ler) {
+  async function naCaptura(path, antes, ler, aposMascara) {
     const context = await browser.newContext();
     await context.addInitScript(print.trackShadow);
     const page = await context.newPage();
     await page.goto(baseUrl + path);
+    if (aposMascara) {
+      const frame = page.mainFrame();
+      const evaluate = frame.evaluate.bind(frame);
+      frame.evaluate = async (...args) => {
+        const result = await evaluate(...args);
+        if (args[1]?.patterns) await evaluate(aposMascara);
+        return result;
+      };
+    }
     const shot = page.screenshot.bind(page);
     let seen;
     page.screenshot = async (options) => {
@@ -417,6 +426,49 @@ try {
     }));
   });
   const comPrint = (path, name) => run({ screens: [{ name, path, only: "computador" }] }, "senha-certa", ["--prints"]);
+  const semArquivo = (name) => assert.ok(!readdirSync(dir, { recursive: true }).some((file) => file.endsWith(`computador-${name}.png`)));
+  await caso("R5print body com conteúdo !important reprova sem expor o valor", async () => {
+    pages["/pii-important"] = `<h1>Dados de contato</h1><style>body#app::before { content: "ana@example.com" !important }</style>
+      <script>document.body.id="app"</script>`;
+    const r = await comPrint("/pii-important", "important");
+    semArquivo("important");
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /FALHOU +computador +important/);
+    assert.match(r.out, /dado pessoal visível após a máscara/);
+    assert.doesNotMatch(r.out, /ana@|passou/);
+  });
+  await caso("R5print attr(data-email) definido depois da primeira varredura", async () => {
+    pages["/pii-attr"] = `<h1>Contato</h1><span></span><style>span::after{content:attr(data-email)}</style>`;
+    const definir = () => {
+      document.querySelector("span").dataset.email = "ana@example.com";
+    };
+    await assert.rejects(naCaptura("/pii-attr", null, null, definir), /dado pessoal visível após a máscara/);
+    await assert.rejects(naCaptura("/pii-attr", definir), /dado pessoal visível após a máscara/);
+  });
+  await caso("R5print nova varredura cobre mudança via CSSOM antes do print", async () => {
+    pages["/pii-cssom"] = '<h1>Contato</h1><style></style>';
+    const content = await naCaptura("/pii-cssom", null, () => getComputedStyle(document.body, "::after").content, () => {
+      document.querySelector("style").sheet.insertRule('body::after{visibility:hidden;content:"ana@example.com"}');
+    });
+    assert.equal(content, "none");
+  });
+  await caso("R5print pseudo visível em shadow aberto dentro de iframe", async () => {
+    pages["/pii-interno"] = `<div id=a></div><script>
+      a.attachShadow({mode:"open"}).innerHTML='<style>#x::before{visibility:visible!important;content:"123.456.789-00"}</style><span id=x></span>'
+    </script>`;
+    pages["/pii-externo"] = '<iframe src="/pii-interno"></iframe>';
+    await assert.rejects(naCaptura("/pii-externo"), /dado pessoal visível após a máscara/);
+  });
+  await caso("R5print valor de botão alterado durante a captura", async () => {
+    pages["/pii-botao"] = '<h1>Contato</h1><input type=checkbox value="98765-4321">';
+    await assert.rejects(naCaptura("/pii-botao", () => {
+      document.querySelector("input").type = "button";
+    }), /dado pessoal visível após a máscara/);
+  });
+  await caso("R5print texto visível dividido por trecho invisível", async () => {
+    pages["/pii-visivel"] = '<p>ana<span hidden>!</span>@example.com</p>';
+    await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
+  });
   await caso("R5shadow raiz fechada continua fechada e impede o print", async () => {
     pages["/pii-fechada"] = `<h1>Componente privado</h1><div id=a></div><script>
       a.attachShadow({mode:"closed"}).textContent="privado@teste.local";
@@ -426,7 +478,7 @@ try {
     assert.doesNotMatch(r.out, /indevidamente|privado@/);
     assert.equal(r.code, 2, r.out);
     assert.match(r.out, /NÃO CONFERIDO.*shadow root fechado/);
-    assert.ok(!readdirSync(dir, { recursive: true }).some((file) => file.endsWith("computador-fechada.png")));
+    semArquivo("fechada");
   });
   await caso("R5shadow raiz fechada criada durante a captura descarta a imagem", async () => {
     await assert.rejects(naCaptura("/pii-tarde", () => {

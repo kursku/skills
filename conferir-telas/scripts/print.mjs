@@ -20,6 +20,7 @@ export function trackShadow() {
 }
 
 export class ClosedShadow extends Error {}
+export class PersonalVisible extends Error {}
 
 export async function checkShadow(page) {
   for (const frame of page.frames()) {
@@ -38,12 +39,14 @@ function cover({ patterns, secrets }) {
   const roots = new Set();
   const pseudos = ["::before", "::after", "::marker"];
   const personal = (value) => secrets.some((secret) => value.includes(secret)) || regexes.some((regex) => value.search(regex) >= 0);
+  const attributes = ["placeholder", "label", "alt"];
+  const buttons = "input[type=button],input[type=submit],input[type=reset]";
   const run = (root) => {
     if (!roots.has(root)) {
       roots.add(root);
       const host = root === document.body ? document : root;
       host.adoptedStyleSheets = [...host.adoptedStyleSheets, sheet];
-      observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: ["placeholder", "label", "alt", "value"] });
+      observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: [...attributes, "value"] });
       for (const frame of root.querySelectorAll("iframe")) frame.dataset.conferido = "";
     }
     // O dado pode estar partido em vários nós: procura no texto junto e apaga o trecho em cada nó.
@@ -83,16 +86,42 @@ function cover({ patterns, secrets }) {
       }
     }
     for (const element of root.querySelectorAll("*")) {
-      for (const name of ["placeholder", "label", "alt"]) {
+      for (const name of attributes) {
         if (element.hasAttribute(name) && personal(element.getAttribute(name))) element.setAttribute(name, "•••");
       }
-      if (element.matches("input[type=button],input[type=submit],input[type=reset]") && personal(element.value)) element.value = "•••";
+      if (element.matches(buttons) && personal(element.value)) element.value = "•••";
       // O CSS desenha texto que não está na página: some com o elemento inteiro.
       if (pseudos.some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
         element.style.setProperty("visibility", "hidden", "important");
       }
       if (element.shadowRoot) run(element.shadowRoot);
     }
+  };
+  // O estilo da página pode vencer a máscara. Confira o resultado no DOM e no CSS calculado.
+  const exposed = (root) => {
+    let text = "";
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement ?? root.host;
+      if (getComputedStyle(parent).visibility !== "visible") continue;
+      range.selectNodeContents(node);
+      if (range.getClientRects().length) text += node.data;
+    }
+    if (personal(text)) return true;
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot && exposed(element.shadowRoot)) return true;
+      if (element.checkVisibility({ visibilityProperty: true })) {
+        if (attributes.some((name) => personal(element.getAttribute(name) ?? ""))) return true;
+        if (element.matches("input:not([type=radio],[type=checkbox]),textarea") && personal(element.value)) return true;
+      }
+      for (const pseudo of pseudos) {
+        const style = getComputedStyle(element, pseudo);
+        if (style.visibility === "visible" && style.display !== "none" && personal(style.content)) return true;
+      }
+    }
+    return false;
   };
   const observer = new MutationObserver(() => [...roots].forEach(run));
   const attach = Element.prototype.attachShadow;
@@ -102,6 +131,23 @@ function cover({ patterns, secrets }) {
     return root;
   };
   run(document.body);
+  window.__conferirPrint = (rescan) => {
+    // Se a página voltou a expor dados entre varreduras, descarte até o print que a segunda cobriria.
+    const changed = rescan && exposed(document);
+    if (rescan) run(document.body);
+    return exposed(document) || changed;
+  };
+}
+
+async function verify(page, rescan) {
+  for (const frame of page.frames()) {
+    const result = await frame.evaluate((rescan) => {
+      if (window.__conferirClosedShadow) return "closed";
+      if (window.__conferirPrint(rescan)) return "personal";
+    }, rescan);
+    if (result === "closed") throw new ClosedShadow("shadow root fechado");
+    if (result === "personal") throw new PersonalVisible("dado pessoal visível após a máscara");
+  }
 }
 
 export async function takePrint(page, file, mask, secrets = []) {
@@ -114,9 +160,10 @@ export async function takePrint(page, file, mask, secrets = []) {
     // Se algum quadro não puder ser coberto, o erro sobe e não há print.
     await checkShadow(page);
     for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
+    await verify(page, true);
     const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
+    if (!moved) await verify(page, false);
     if (moved) throw new Error("a página mudou durante o print");
-    await checkShadow(page);
     writeFileSync(file, image);
   } finally {
     page.off("framenavigated", onMove);

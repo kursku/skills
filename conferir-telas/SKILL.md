@@ -38,4 +38,6 @@ A senha não passa por você: não peça no chat, não rode `salvar-login.ps1`, 
 - Não percebe: desvio que acontece bem depois de a tela carregar (mais de cerca de 1,5 s sem rede), rota que muda só depois do `#`, dado errado ou faltando que nenhum passo procura.
 - Prints ficam fora do repo. São cobertos, no texto da página (inclusive shadow DOM criado por script e iframes já abertos na hora do print): e-mail, telefone, CPF e outros números de 8 dígitos ou mais, campos de formulário, `placeholder`, `label`, `alt` e texto de `::before`, `::after` e `::marker`. **Não** são cobertos: nomes (use `mask`), números curtos, imagens e canvas. Olhe antes de compartilhar e não publique.
 
+- Dado pessoal que sobra visível após a máscara reprova a tela (saída 1). Um shadow root fechado impede a conferência (saída 2). Nos dois casos, o script descarta o print.
+
 Depois de mudar o script: `node scripts/test-conferir.mjs` (leva alguns minutos; usa site falso local).
