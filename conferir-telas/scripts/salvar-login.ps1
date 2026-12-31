@@ -7,10 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 # Fora do Windows o Export-Clixml grava a senha sem criptografia.
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Só funciona no Windows. Nada foi salvo.' }
-$local = $Url.Host -in 'localhost', '127.0.0.1'
+$local = $Url.IdnHost -in 'localhost', '127.0.0.1', '::1'
 if ($Url.Scheme -ne 'https' -and -not $local) { throw 'Use um endereço https.' }
 $dir = Join-Path $env:LOCALAPPDATA 'conferir-telas'
-$file = Join-Path $dir ("{0}-{1}.xml" -f $Url.IdnHost, $Url.Port)
+$file = Join-Path $dir ("{0}-{1}.xml" -f ($Url.IdnHost -replace '[^\p{L}\p{N}.-]', '_'), $Url.Port)
 
 $user = Read-Host "Usuário ou e-mail da conta de conferência em $($Url.Host)"
 $password = Read-Host 'Senha' -AsSecureString

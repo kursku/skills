@@ -113,11 +113,11 @@ pages["/outra500"] = `<h1>API de outra origem com erro</h1><script>fetch('http:/
 pages["/apifora"] = `<h1>API de outra origem fora do ar</h1><script>fetch('${foraDoAr}/x').catch(()=>{})</script>`;
 const dir = mkdtempSync(join(tmpdir(), "conferir-teste-"));
 
-async function run(config, password = "senha-certa", extra = []) {
+async function run(config, password = "senha-certa", extra = [], user = "robo@teste.local") {
   const file = join(dir, "c.json");
   writeFileSync(file, JSON.stringify({ baseUrl, ...config }));
   hits.length = 0;
-  const env = { ...process.env, LOCALAPPDATA: dir, CONFERIR_USER: "robo@teste.local", CONFERIR_PASSWORD: password };
+  const env = { ...process.env, LOCALAPPDATA: dir, CONFERIR_USER: user, CONFERIR_PASSWORD: password };
   if (password === null) { delete env.CONFERIR_USER; delete env.CONFERIR_PASSWORD; }
   const child = spawn(process.execPath, [join(here, "conferir.mjs"), "--config", file, "--out", dir, ...extra], { env });
   let out = "";
@@ -392,6 +392,35 @@ try {
   await caso("R3 blockGet com maiúscula e percent-encoding", async () => {
     await run({ ...screen("/pdf-variantes"), blockGet: ["/pdf/"] });
     assert.ok(!hits.some((h) => /pdf\/|%70df\//i.test(h) && !h.includes("variantes")), `${hits}`);
+  });
+  // Rodada 2: credencial e endereço (agy 8, 12, 34).
+  await caso("R4 usuário e senha escapada fora da saída", async () => {
+    pages["/eco2"] = `<h1>Erro que repete o login</h1><script>throw new Error('conferente-sete ' + JSON.stringify('a"b-senha-certa'))</script>`;
+    const r = await run(screen("/eco2"), 'a"b-senha-certa', [], "conferente-sete");
+    assert.equal(r.code, 1, r.out);
+    assert.doesNotMatch(r.out, /conferente-sete|a\\?"b-/);
+  });
+  await caso("R4 usuário e senha no endereço", async () => {
+    const comSenha = baseUrl.replace("//", "//conta:Segredo!2026@");
+    for (const r of [await run({ ...screen("/ok"), baseUrl: comSenha }), await run(screen("/ok"), "senha-certa", ["--url", comSenha])]) {
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, /usuário e senha/);
+      assert.doesNotMatch(r.out, /Segredo/);
+    }
+  });
+  for (const endereco of ["file:///C:/Windows/win.ini", "http://app.exemplo.invalid"]) {
+    await caso(`R4 recusa ${endereco.split(":")[0]} fora do computador`, () =>
+      naoConferido({ baseUrl: endereco, screens: [{ name: "t", path: "/ok" }] }, /https/)
+    );
+  }
+  await caso("R4 IPv6 tira print", async () => {
+    const v6 = http.createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<body></body>"));
+    await new Promise((r) => v6.listen(0, "::1", r));
+    const r = await run({ baseUrl: `http://[::1]:${v6.address().port}`, screens: [{ name: "v6", path: "/x" }] });
+    v6.closeAllConnections();
+    v6.close();
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /print: /);
   });
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");

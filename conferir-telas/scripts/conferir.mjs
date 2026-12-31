@@ -19,6 +19,7 @@ const OPTIONS = {
   out: { type: "string" }
 };
 const here = dirname(fileURLToPath(import.meta.url));
+const LOCAL = ["localhost", "127.0.0.1", "[::1]"];
 const viewports = { computador: { width: 1440, height: 900 }, celular: { width: 390, height: 844 } };
 
 class NotChecked extends Error {}
@@ -41,9 +42,11 @@ const READ_LOGIN = [
   "@{ user = $saved.UserName; password = $saved.GetNetworkCredential().Password } | ConvertTo-Json -Compress"
 ].join("; ");
 
+const forms = (secret) => [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)];
 const clean = (text) =>
   secrets
-    .reduce((out, secret) => out.replaceAll(secret, "•••").replaceAll(encodeURIComponent(secret), "•••"), String(text))
+    .flatMap(forms)
+    .reduce((out, form) => out.replaceAll(form, "•••"), String(text))
     .replace(/\?[^\s"')]+/g, "?…")
     .replace(PERSONAL[0], "[e-mail]")
     .replace(PERSONAL[1], "[número]")
@@ -63,13 +66,13 @@ function loadPlaywright() {
 }
 
 function readCredential(base) {
-  if (["localhost", "127.0.0.1"].includes(base.hostname) && process.env.CONFERIR_USER) {
+  if (LOCAL.includes(base.hostname) && process.env.CONFERIR_USER) {
     return { user: process.env.CONFERIR_USER, password: process.env.CONFERIR_PASSWORD ?? "" };
   }
   const script = join(here, "salvar-login.ps1");
   if (process.platform !== "win32") throw new NotChecked("o login salvo só existe no Windows");
   const port = base.port || (base.protocol === "https:" ? "443" : "80");
-  const file = join(process.env.LOCALAPPDATA ?? "", "conferir-telas", `${base.hostname}-${port}.xml`);
+  const file = join(process.env.LOCALAPPDATA ?? "", "conferir-telas", `${base.hostname.replace(/^\[|\]$/g, "").replace(/[^\p{L}\p{N}.-]/gu, "_")}-${port}.xml`);
   try {
     const json = execFileSync("pwsh", ["-NoProfile", "-Command", READ_LOGIN], {
       encoding: "utf8",
@@ -175,7 +178,18 @@ async function main() {
     throw new NotChecked(`não li ${args.config}: ${error.message}`);
   }
   validate(config);
-  const base = new URL(args.url ?? config.baseUrl);
+  let base;
+  try {
+    base = new URL(args.url ?? config.baseUrl);
+  } catch {
+    throw new NotChecked("configuração inválida: baseUrl ou --url não é um endereço");
+  }
+  if (base.username || base.password) throw new NotChecked("o endereço não pode levar usuário e senha");
+  if (base.protocol !== "https:" && !(base.protocol === "http:" && LOCAL.includes(base.hostname))) {
+    throw new NotChecked("use um endereço https (http só neste computador)");
+  }
+  // Nome de pasta e de arquivo: o ":" do IPv6 não existe no Windows.
+  const hostName = base.hostname.replace(/^\[|\]$/g, "").replace(/[^\p{L}\p{N}.-]/gu, "_");
   const { login, mask = [], stepTimeout = 15_000 } = config;
   const matches = (list = [], text) => list.some((pattern) => new RegExp(pattern).test(text));
   const screens = config.screens.filter((screen) => !args.so || screen.name === args.so);
@@ -185,7 +199,7 @@ async function main() {
   if (!screens.length) throw new NotChecked("nenhuma tela para conferir");
 
   const credential = login ? readCredential(base) : null;
-  if (credential?.password) secrets.push(credential.password);
+  secrets.push(...[credential?.password, credential?.user].filter(Boolean));
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
   try {
@@ -319,7 +333,7 @@ async function main() {
       }
     }
 
-    const out = join(resolve(args.out ?? join(tmpdir(), "conferir-telas")), base.hostname, new Date().toISOString().replace(/[:.]/g, "-"));
+    const out = join(resolve(args.out ?? join(tmpdir(), "conferir-telas")), hostName, new Date().toISOString().replace(/[:.]/g, "-"));
     let failures = 0;
     let checked = 0;
     const settle = () => page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
