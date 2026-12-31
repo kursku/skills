@@ -10,15 +10,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { openShadow, PERSONAL, takePrint } from "./print.mjs";
 
-const { values: args } = parseArgs({
-  options: {
-    config: { type: "string", default: ".conferir-telas.json" },
-    url: { type: "string" },
-    so: { type: "string" },
-    prints: { type: "boolean", default: false },
-    out: { type: "string" }
-  }
-});
+let args;
+const OPTIONS = {
+  config: { type: "string", default: ".conferir-telas.json" },
+  url: { type: "string" },
+  so: { type: "string" },
+  prints: { type: "boolean", default: false },
+  out: { type: "string" }
+};
 const here = dirname(fileURLToPath(import.meta.url));
 const viewports = { computador: { width: 1440, height: 900 }, celular: { width: 390, height: 844 } };
 
@@ -120,6 +119,26 @@ function validate(config) {
     only(config.login, fields, "login");
     for (const field of fields) if (!text(config.login[field])) bad(`login.${field} é obrigatório`);
   }
+  const list = (field) => {
+    const value = config[field] ?? [];
+    if (!Array.isArray(value) || !value.every(text)) bad(`${field} precisa ser uma lista de textos`);
+    return value;
+  };
+  const regex = (pattern, field) => {
+    try {
+      new RegExp(pattern);
+    } catch {
+      bad(`${field}: regex inválida ${pattern}`);
+    }
+  };
+  for (const field of ["blockGet", "allowPost", "ignore"]) for (const pattern of list(field)) regex(pattern, field);
+  if (config.login) regex(config.login.request, "login.request");
+  list("dismiss");
+  list("mask");
+  for (const field of ["allowWebSocket", "allowWorkers"]) {
+    if (config[field] !== undefined && typeof config[field] !== "boolean") bad(`${field} é true ou false`);
+  }
+  if (config.stepTimeout !== undefined && !(Number.isFinite(config.stepTimeout) && config.stepTimeout > 0)) bad("stepTimeout é um número de milissegundos");
   if (!Array.isArray(config.screens)) bad("screens precisa ser uma lista");
   for (const screen of config.screens) {
     only(screen, ["name", "path", "steps", "only", "landsOn", "allowBlocked"], "tela");
@@ -141,6 +160,7 @@ function validate(config) {
 }
 
 async function main() {
+  args = parseArgs({ options: OPTIONS }).values;
   let config;
   try {
     config = JSON.parse(readFileSync(args.config, "utf8"));
@@ -286,7 +306,10 @@ async function main() {
           if (at !== target.pathname && at !== screen.landsOn) throw new Error(`foi parar em ${at}`);
         };
         try {
-          await page.goto(target.href, { timeout: 30_000 });
+          // Sem a página não há o que conferir: app fora do ar não é tela que falhou.
+          await page.goto(target.href, { timeout: 30_000 }).catch((error) => {
+            throw new NotChecked(`não abri ${clean(target.pathname)} em ${base.host}: ${clean(error.message.split("\n")[0])}`);
+          });
           await settle();
           // Uma SPA pode desviar um pouco depois de a rede parar.
           await page.waitForTimeout(1_500);
@@ -299,6 +322,7 @@ async function main() {
           const extra = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           if (device === "celular" && extra > 1) problems.push(`tela ${extra}px mais larga que o celular`);
         } catch (error) {
+          if (error instanceof NotChecked) throw error;
           problems.push(clean(error.message.split("\n")[0]));
         }
         const found = [...new Set(problems)].filter((problem) => !matches(config.ignore, problem));
@@ -326,6 +350,14 @@ async function main() {
   } finally {
     await browser.close();
   }
+}
+
+// O que escapar de um callback também é "não conferido", nunca "falhou".
+for (const event of ["uncaughtException", "unhandledRejection"]) {
+  process.on(event, (error) => {
+    console.log(`NÃO CONFERIDO: ${clean(error?.message ?? error)}`);
+    process.exit(2);
+  });
 }
 
 try {

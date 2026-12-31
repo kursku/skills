@@ -304,6 +304,28 @@ try {
     assert.deepEqual(escritas(), []);
   });
 
+  // Robustez (achados 18-19): não conseguir conferir sai 2, nunca 1 nem 0.
+  for (const [nome, extra, texto] of [
+    ["18 regex inválida em blockGet", { blockGet: ["["] }, /blockGet/],
+    ["18 allowPost como texto", { allowPost: "[" }, /allowPost/],
+    ["18 regex inválida em ignore", { ignore: ["("] }, /ignore/],
+    ["18 regex inválida em login.request", { login: { ...login, request: "(" } }, /login\.request/],
+    ["18 mask como texto", { mask: ".nome" }, /mask/],
+    ["18 stepTimeout como texto", { stepTimeout: "rápido" }, /stepTimeout/]
+  ]) {
+    await caso(nome, async () => {
+      await naoConferido({ ...screen("/ok"), ...extra }, texto);
+      assert.deepEqual(hits, [], "não podia nem abrir o app");
+    });
+  }
+  await caso("18 opção desconhecida", async () => {
+    const r = await run(screen("/ok"), "senha-certa", ["--soo", "x"]);
+    assert.equal(r.code, 2, r.out);
+  });
+  await caso("19 app fora do ar, sem login", () => naoConferido({ baseUrl: foraDoAr, screens: [{ name: "t", path: "/ok" }] }, /NÃO CONFERIDO/));
+  await caso("19 app fora do ar, com blockGet", () => naoConferido({ baseUrl: foraDoAr, blockGet: ["/pdf/"], screens: [{ name: "t", path: "/ok" }] }, /NÃO CONFERIDO/));
+  await caso("19 app fora do ar, com login", () => naoConferido({ ...screen("/ok"), baseUrl: foraDoAr }, /NÃO CONFERIDO/));
+
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {
