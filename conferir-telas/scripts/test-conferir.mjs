@@ -468,6 +468,22 @@ try {
     pages["/pii-visivel"] = '<p>ana<span hidden>!</span>@example.com</p>';
     await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
   });
+  await caso("R6frame iframe criado após a máscara recebe cobertura antes do print", async () => {
+    const seen = await naCaptura("/pii-tarde", null, null, () => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      frame.contentDocument.body.textContent = "tarde@teste.local";
+    });
+    assert.match(seen, /•/);
+    semDado(seen);
+  });
+  await caso("R6frame quadro sem corpo impede o print", async () => {
+    pages["/pii-xml"] = '<h1>Componente externo</h1><iframe src="data:application/xml,%3Cdoc/%3E"></iframe>';
+    const r = await comPrint("/pii-xml", "xml");
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*quadro/);
+    semArquivo("xml");
+  });
   await caso("R6shadow raiz fechada declarativa impede o print", async () => {
     pages["/pii-ssr"] = '<h1>Componente privado</h1><div><template shadowrootmode="closed">privado@teste.local</template></div>';
     const r = await comPrint("/pii-ssr", "ssr");

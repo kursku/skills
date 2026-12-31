@@ -136,27 +136,49 @@ function cover({ patterns, secrets }) {
   };
 }
 
-async function verify(page, rescan) {
+async function coverFrame(frame, options) {
+  try {
+    await frame.evaluate(cover, options);
+  } catch {
+    throw new PrintNotChecked("não foi possível cobrir o quadro");
+  }
+}
+
+async function verify(page, rescan, options) {
   await checkShadow(page);
+  const check = (rescan) => window.__conferirPrint?.(rescan);
   for (const frame of page.frames()) {
-    if (await frame.evaluate((rescan) => window.__conferirPrint(rescan), rescan)) {
-      throw new PersonalVisible("dado pessoal visível após a máscara");
+    const inspect = () => frame.evaluate(check, rescan).catch(() => {
+      throw new PrintNotChecked("não foi possível conferir o quadro");
+    });
+    let exposed = await inspect();
+    if (exposed === undefined) {
+      await coverFrame(frame, options);
+      exposed = await inspect();
+      if (!rescan) throw new PrintNotChecked("quadro sem máscara durante o print");
     }
+    if (exposed === undefined) throw new PrintNotChecked("quadro sem máscara");
+    if (exposed) throw new PersonalVisible("dado pessoal visível após a máscara");
   }
 }
 
 export async function takePrint(page, file, mask, secrets = []) {
-  const patterns = PERSONAL.map((regex) => [regex.source, regex.flags]);
+  const options = { patterns: PERSONAL.map((regex) => [regex.source, regex.flags]), secrets };
   // Quadro que troca de documento perde a máscara: nesse caso não há print.
   let moved = false;
-  const onMove = () => (moved = true);
+  const initial = page.frames();
+  let capturing = false;
+  const onMove = (frame) => {
+    if (capturing || initial.includes(frame)) moved = true;
+  };
   page.on("framenavigated", onMove);
   try {
     // Se algum quadro não puder ser coberto, o erro sobe e não há print.
-    for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
-    await verify(page, true);
+    for (const frame of initial) await coverFrame(frame, options);
+    await verify(page, true, options);
+    capturing = true;
     const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
-    if (!moved) await verify(page, false);
+    if (!moved) await verify(page, false, options);
     if (moved) throw new Error("a página mudou durante o print");
     writeFileSync(file, image);
   } finally {
