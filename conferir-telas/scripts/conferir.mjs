@@ -362,19 +362,18 @@ async function main() {
         await page.waitForTimeout(100);
       }
     };
-    // Cancelado pelo app (timeout) sem que nada no mesmo endereço respondesse.
+    // Cada pedido cancelado precisa ter recebido sua própria resposta.
     const answered = new Set();
-    const aborted = new Map();
-    const requestKey = (request) => `${request.method()} ${request.url()}`;
+    const aborted = new Set();
     context.on("response", (response) => {
-      answered.add(requestKey(response.request()));
+      answered.add(response.request());
       if (response.status() >= 400) problems.push(`resposta ${response.status()} ${response.request().method()} ${where(response.url())}`);
     });
     context.on("requestfailed", (request) => {
       pending.delete(request);
       const why = request.failure()?.errorText ?? "";
       // Cancelamento é julgado no fim da tela; o que a trava barrou é contado à parte.
-      if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.set(requestKey(request), request);
+      if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.add(request);
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
     });
 
@@ -477,8 +476,8 @@ async function main() {
           if (error instanceof NotChecked) throw error;
           broken.push(clean(error.message.split("\n")[0]));
         }
-        for (const [key, request] of aborted) {
-          if (!answered.has(key)) problems.push(`pedido cancelado sem resposta: ${request.method()} ${where(request.url())}`);
+        for (const request of aborted) {
+          if (!answered.has(request)) problems.push(`pedido cancelado sem resposta: ${request.method()} ${where(request.url())}`);
         }
         const found = [...broken, ...new Set(problems)].filter((problem) => broken.includes(problem) || !matches(config.ignore, problem));
         const held = [...new Set(blocked)].map(clean);

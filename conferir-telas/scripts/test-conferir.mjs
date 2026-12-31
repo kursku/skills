@@ -107,6 +107,7 @@ const server = http.createServer((req, res) => {
   if (path === "/lento6") return setTimeout(() => send(200, "ok"), 6_000);
   if (path === "/pendurado") return; // nunca responde
   if (req.url === "/dado?pedido=2") return;
+  if (path === "/dado-duplicado" && req.headers["x-pendente"]) return;
   if (path === "/api/quebrada") return send(500, "erro");
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
@@ -167,6 +168,10 @@ async function caso(nome, fn) {
     await fn();
     console.log(`verde ${nome}`);
   } catch (error) {
+    if (error.code === "ENOENT" && error.path === "pwsh") {
+      console.log(`pulado ${nome}: pwsh indisponível`);
+      return;
+    }
     falhas.push(nome);
     console.log(`VERMELHO ${nome}\n  ${error.message.split("\n").slice(0, 8).join("\n  ")}`);
   }
@@ -175,38 +180,40 @@ const escritas = () => hits.filter((h) => !h.startsWith("GET") && h !== "POST /a
 
 try {
   const ps1 = readFileSync(join(here, "salvar-login.ps1"), "utf8");
-  // Execute só a validação de URL, entre a guarda de plataforma e o acesso ao disco.
-  const validation = ps1.match(/^if \(\[Environment\]::OSVersion\.Platform[^\r\n]+\r?\n([\s\S]*?)^\$dir = /m);
-  assert.ok(validation, "validação isolada de salvar-login.ps1");
-  const addresses = [
-    ["ftp://localhost", false],
-    ["file://localhost", false],
-    ["https://conta:exemplo@example.invalid", false],
-    ["https://conta@example.invalid", false],
-    ["https:foo", false],
-    ["http://example.invalid", false],
-    ["https://example.invalid", true],
-    ["http://localhost", true],
-    ["http://127.0.0.1", true],
-    ["http://[::1]", true]
-  ];
-  const validate = `
-    $ErrorActionPreference = 'Stop'
-    function Test-Address([uri]$Url) {
-      ${validation[1]}
+  await caso("URL do login aceita HTTPS ou HTTP local e rejeita credenciais", () => {
+    // Execute só a validação de URL, entre a guarda de plataforma e o acesso ao disco.
+    const validation = ps1.match(/^if \(\[Environment\]::OSVersion\.Platform[^\r\n]+\r?\n([\s\S]*?)^\$dir = /m);
+    assert.ok(validation, "validação isolada de salvar-login.ps1");
+    const addresses = [
+      ["ftp://localhost", false],
+      ["file://localhost", false],
+      ["https://conta:exemplo@example.invalid", false],
+      ["https://conta@example.invalid", false],
+      ["https:foo", false],
+      ["http://example.invalid", false],
+      ["https://example.invalid", true],
+      ["http://localhost", true],
+      ["http://127.0.0.1", true],
+      ["http://[::1]", true]
+    ];
+    const validate = `
+      $ErrorActionPreference = 'Stop'
+      function Test-Address([uri]$Url) {
+        ${validation[1]}
+      }
+      foreach ($address in (ConvertFrom-Json $env:CONFERIR_TEST_URLS)) {
+        try { Test-Address $address; 'accepted' } catch { 'rejected' }
+      }
+    `;
+    const results = execFileSync("pwsh", ["-NoProfile", "-EncodedCommand", Buffer.from(validate, "utf16le").toString("base64")], {
+      encoding: "utf8",
+      env: { ...process.env, CONFERIR_TEST_URLS: JSON.stringify(addresses.map(([address]) => address)) }
+    }).trim().split(/\r?\n/);
+    assert.equal(results.length, addresses.length);
+    for (const [index, [address, accepted]] of addresses.entries()) {
+      assert.equal(results[index], accepted ? "accepted" : "rejected", address);
     }
-    foreach ($address in (ConvertFrom-Json $env:CONFERIR_TEST_URLS)) {
-      try { Test-Address $address; 'accepted' } catch { 'rejected' }
-    }
-  `;
-  const results = execFileSync("pwsh", ["-NoProfile", "-EncodedCommand", Buffer.from(validate, "utf16le").toString("base64")], {
-    encoding: "utf8",
-    env: { ...process.env, CONFERIR_TEST_URLS: JSON.stringify(addresses.map(([address]) => address)) }
-  }).trim().split(/\r?\n/);
-  assert.equal(results.length, addresses.length);
-  for (const [[address, accepted], result] of addresses.map((entry, index) => [entry, results[index]])) {
-    await caso(`URL do login: ${address}`, () => assert.equal(result, accepted ? "accepted" : "rejected"));
-  }
+  });
 
   await caso("0 base", async () => {
   let r = await run(screen("/ok", [{ see: "h1" }, { min: [".row", 2] }, { click: "#abrir" }, { see: "text=Painel aberto" }, { absent: ".erro" }]));
@@ -616,6 +623,18 @@ try {
   await caso("H1 consulta cancelada com outra query respondida", () =>
     reprova(screen("/consultas-distintas"), /cancelado sem resposta.*\/dado/)
   );
+
+  pages["/consultas-iguais"] = `<h1>Duas consultas no mesmo endereço</h1><p id=resultado>Carregando</p><script>
+    const controller = new AbortController();
+    fetch('/dado-duplicado', { headers: { 'X-Pendente': '1' }, signal: controller.signal }).catch(() => {});
+    fetch('/dado-duplicado').then(r => r.text()).then(text => {
+      resultado.textContent = text;
+      controller.abort();
+    });
+  </script>`;
+  await caso("R3 consulta cancelada com outra idêntica respondida", async () => {
+    await reprova(screen("/consultas-iguais", [{ see: "#resultado:text-is('ok')" }]), /cancelado sem resposta.*\/dado-duplicado/);
+  });
 
   pages["/pub-login-sem-envio"] = `<h1>Entrar no sistema</h1><input name=email><input type=password>
     <button onclick="document.body.insertAdjacentHTML('beforeend','<nav>Menu</nav>')">Entrar</button>`;
