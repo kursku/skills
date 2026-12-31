@@ -1,0 +1,69 @@
+// Cobre dados pessoais antes do print. Nomes só saem com "mask" na configuração.
+export const PERSONAL = [
+  /[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)+/gu, // e-mail
+  /\+?\d[\d\s().\/\u2010-\u2015\u2212-]{8,}\d/gu // telefone, CPF e outros números longos
+];
+
+// Init script: sem isto a máscara não alcança shadow root fechado.
+export function openShadow() {
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (options) {
+    return attach.call(this, { ...options, mode: "open" });
+  };
+}
+
+// Roda dentro de cada quadro e continua valendo para o que for desenhado depois.
+function cover({ patterns, secrets }) {
+  const regexes = patterns.map(([source, flags]) => new RegExp(source, flags));
+  const sheet = new CSSStyleSheet();
+  // Campo preenchido depois e iframe criado depois ficam invisíveis.
+  sheet.replaceSync(
+    "input,textarea,select{color:transparent!important;-webkit-text-fill-color:transparent!important}iframe:not([data-conferido]){visibility:hidden!important}"
+  );
+  const roots = new Set();
+  const run = (root) => {
+    if (!roots.has(root)) {
+      roots.add(root);
+      const host = root === document.body ? document : root;
+      host.adoptedStyleSheets = [...host.adoptedStyleSheets, sheet];
+      observer.observe(root, { subtree: true, childList: true, characterData: true });
+      for (const frame of root.querySelectorAll("iframe")) frame.dataset.conferido = "";
+    }
+    // O dado pode estar partido em vários nós: procura no texto junto e apaga o trecho em cada nó.
+    const nodes = [];
+    let text = "";
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (["SCRIPT", "STYLE"].includes(node.parentNode.nodeName)) continue;
+      nodes.push([node, text.length]);
+      text += node.data;
+    }
+    const found = regexes.flatMap((regex) => [...text.matchAll(regex)].map((m) => [m.index, m.index + m[0].length]));
+    for (const secret of secrets) {
+      for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + secret.length)) found.push([at, at + secret.length]);
+    }
+    for (const [node, start] of nodes) {
+      let data = node.data;
+      for (const [a, b] of found) {
+        const from = Math.max(a - start, 0);
+        const to = Math.min(b - start, data.length);
+        if (from < to) data = data.slice(0, from) + "•".repeat(to - from) + data.slice(to);
+      }
+      if (data !== node.data) node.data = data;
+    }
+    for (const field of root.querySelectorAll("input,textarea")) {
+      if (!["checkbox", "radio", "button", "submit"].includes(field.type) && field.value && field.value !== "•••") field.value = "•••";
+    }
+    for (const element of root.querySelectorAll("*")) if (element.shadowRoot) run(element.shadowRoot);
+  };
+  const observer = new MutationObserver(() => [...roots].forEach(run));
+  run(document.body);
+}
+
+export async function takePrint(page, file, mask, secrets = []) {
+  const patterns = PERSONAL.map((regex) => [regex.source, regex.flags]);
+  // Se algum quadro não puder ser coberto, o erro sobe e não há print.
+  for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
+  await page.screenshot({ path: file, mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });
+}

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { openShadow, PERSONAL, takePrint } from "./print.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -38,8 +39,8 @@ const clean = (text) =>
   secrets
     .reduce((out, secret) => out.replaceAll(secret, "•••").replaceAll(encodeURIComponent(secret), "•••"), String(text))
     .replace(/\?[^\s"')]+/g, "?…")
-    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[e-mail]")
-    .replace(/\+?\d[\d\s().\/-]{8,}\d/g, "[número]")
+    .replace(PERSONAL[0], "[e-mail]")
+    .replace(PERSONAL[1], "[número]")
     .replace(/\s+/g, " ")
     .slice(0, 220);
 
@@ -99,23 +100,6 @@ async function runStep(page, step, timeout) {
   } else {
     throw new Error(`passo desconhecido: ${kind} (use see, absent, min ou click)`);
   }
-}
-
-// Cobre dados pessoais antes do print. Nomes só saem com "mask" na configuração.
-async function takePrint(page, file, mask) {
-  await page.evaluate(() => {
-    const hide = (text) =>
-      text.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "•••").replace(/\+?\d[\d\s().\/-]{8,}\d/g, "•••");
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (hide(node.data) !== node.data) node.data = hide(node.data);
-    }
-    for (const field of document.querySelectorAll("input,textarea")) {
-      if (!["checkbox", "radio", "button", "submit"].includes(field.type) && field.value) field.value = "•••";
-    }
-  });
-  await page.screenshot({ path: file, mask: mask.map((selector) => page.locator(selector)) });
 }
 
 async function main() {
@@ -199,6 +183,7 @@ async function main() {
     // Sem connectToServer, a página conversa com um socket de mentira.
     if (!config.allowWebSocket) await context.routeWebSocket(/.*/, () => {});
 
+    await context.addInitScript(openShadow);
     const page = await context.newPage();
     for (const selector of config.dismiss ?? []) {
       const button = page.locator(selector).first();
@@ -263,7 +248,7 @@ async function main() {
         if (failed || args.prints) {
           mkdirSync(out, { recursive: true });
           const file = join(out, `${device}-${screen.name.replace(/[^\p{L}\p{N}]+/gu, "-")}.png`);
-          await takePrint(page, file, mask).then(
+          await takePrint(page, file, mask, secrets).then(
             () => console.log(`    print: ${file}`),
             () => console.log("    print não saiu")
           );

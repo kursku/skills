@@ -1,12 +1,14 @@
 // Autoteste: site falso local. Uso: node test-conferir.mjs
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as print from "./print.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hits = [];
@@ -31,6 +33,12 @@ const pages = {
   "/getok": `<h1>Redirecionamento permitido</h1><div id=o></div><script>fetch('/rok').then(r=>r.text()).then(t=>o.textContent=t)</script>`,
   "/nav-ok": ``,
   "/eco": `<h1>Erro que repete a senha</h1><script>throw new Error('recusada a senha senha-certa do robô')</script>`,
+  "/pii-shadow": `<h1>Shadow</h1><div id=a></div><div id=b></div><iframe srcdoc="<p>quadro@teste.local</p>"></iframe><script>
+    a.attachShadow({mode:'open'}).innerHTML='<p>(11) 98765-4321</p>';window.fechada=b.attachShadow({mode:'closed'});fechada.innerHTML='<p>fechada@teste.local</p>'</script>`,
+  "/pii-partido": `<h1>Partido</h1><p><span>(11) </span><span>9</span><!-- --><span>8765-4321</span></p><p>maria<!-- -->@<!-- -->teste.local</p>`,
+  "/pii-tarde": `<h1>Tarde</h1>`,
+  "/pii-acento": `<h1>Acento</h1><p>joão.silva@exemplo.com.br</p><p>123.456.789–09</p><p>José@açaí.com</p>`,
+  "/eco-acento": `<h1>Erro com dado acentuado</h1><script>throw new Error('falhou joão.silva@exemplo.com 123.456.789–09')</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -58,6 +66,7 @@ const server = http.createServer((req, res) => {
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
   if (!(path in pages)) return send(200, "ok");
+  if (path.startsWith("/pii")) return send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
   if (!req.headers.cookie?.includes("s=1")) return send(302, "", { location: "/login" });
   send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
 });
@@ -210,6 +219,48 @@ try {
     const guard = ps1.indexOf("Win32NT");
     assert.ok(guard > 0 && guard < ps1.indexOf("Read-Host"), "não recusa outra plataforma antes de pedir a senha");
   });
+
+  // Dado pessoal no print (achados 8-11): confere o que está na página no instante da captura.
+  const { chromium } = createRequire(join(execSync("npm root -g", { encoding: "utf8" }).trim(), "x.js"))("playwright");
+  const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
+  const textoDaPagina = async (page) => {
+    let all = "";
+    for (const frame of page.frames()) {
+      all += await frame.evaluate(() => {
+        const read = (root) => [...root.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeName === "SCRIPT" ? "" : read(n))).join("") + (root.shadowRoot ? read(root.shadowRoot) : "");
+        return read(document.body) + (window.fechada?.textContent ?? "");
+      });
+    }
+    return all;
+  };
+  async function naCaptura(path, antes) {
+    const context = await browser.newContext();
+    if (print.openShadow) await context.addInitScript(print.openShadow);
+    const page = await context.newPage();
+    await page.goto(baseUrl + path);
+    const shot = page.screenshot.bind(page);
+    let seen;
+    page.screenshot = async (options) => {
+      if (antes) await page.evaluate(antes);
+      seen = await textoDaPagina(page);
+      return shot(options);
+    };
+    await print.takePrint(page, join(dir, "p.png"), []);
+    await context.close();
+    return seen;
+  }
+  const semDado = (seen) => assert.doesNotMatch(seen, /98765|@teste|@exemplo|@açaí|456\.789/);
+  await caso("8 shadow DOM e iframe", async () => semDado(await naCaptura("/pii-shadow")));
+  await caso("9 dado partido em vários nós", async () => semDado(await naCaptura("/pii-partido")));
+  await caso("10 conteúdo que chega depois da máscara", async () =>
+    semDado(await naCaptura("/pii-tarde", () => document.body.insertAdjacentHTML("beforeend", "<p>11 98765-4321</p>")))
+  );
+  await caso("11 acento e travessão", async () => semDado(await naCaptura("/pii-acento")));
+  await caso("11 acento e travessão na saída", async () => {
+    const r = await run(screen("/eco-acento"));
+    assert.match(r.out, /falhou \[e-mail\] \[número\]/);
+  });
+  await browser.close();
 
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
