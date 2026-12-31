@@ -340,6 +340,13 @@ try {
       /mudou durante o print/
     );
   });
+  await caso("H3 telefone gerado pelo marcador da lista", async () => {
+    pages["/pii-marcador"] = `<h1>Contatos</h1><ul><li>Contato</li></ul><style>li::marker{content:"(11) 98765-4321 "}</style>`;
+    semDado(await naCaptura("/pii-marcador", null, () => {
+      const item = document.querySelector("li");
+      return getComputedStyle(item).visibility === "visible" ? getComputedStyle(item, "::marker").content : "";
+    }));
+  });
   await browser.close();
 
   // Falso "passou" (achados 12-17).

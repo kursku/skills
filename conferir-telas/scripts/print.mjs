@@ -65,7 +65,7 @@ function cover({ patterns, secrets }) {
       }
       if (element.matches("input[type=button],input[type=submit],input[type=reset]") && personal(element.value)) element.value = "•••";
       // O CSS desenha texto que não está na página: some com o elemento inteiro.
-      if (["::before", "::after"].some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
+      if (["::before", "::after", "::marker"].some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
         element.style.setProperty("visibility", "hidden", "important");
       }
       if (element.shadowRoot) run(element.shadowRoot);
