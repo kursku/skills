@@ -87,7 +87,7 @@ function readCredential(base) {
   }
 }
 
-async function runStep(page, step, timeout) {
+async function runStep(page, step, timeout, settle) {
   const [kind, value] = Object.entries(step)[0] ?? [];
   if (kind === "see") {
     await page.locator(value).first().waitFor({ state: "visible", timeout }).catch(() => {
@@ -95,12 +95,12 @@ async function runStep(page, step, timeout) {
     });
   } else if (kind === "absent") {
     // Espera as consultas: um erro costuma aparecer só depois da resposta.
-    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
+    await settle();
     if (await page.locator(value).filter({ visible: true }).count()) throw new Error(`não deveria aparecer: ${value}`);
   } else if (kind === "min") {
     const [selector, expected] = value;
-    const rows = page.locator(selector);
-    await rows.nth(expected - 1).waitFor({ state: "attached", timeout }).catch(async () => {
+    const rows = page.locator(selector).filter({ visible: true });
+    await rows.nth(expected - 1).waitFor({ state: "visible", timeout }).catch(async () => {
       throw new Error(`esperava pelo menos ${expected} de ${selector}, achei ${await rows.count()}`);
     });
   } else if (kind === "click") {
@@ -197,6 +197,9 @@ async function main() {
   if (login && new URL(login.path, base).origin !== base.origin) {
     throw new NotChecked("a página de login precisa ficar no mesmo endereço do baseUrl");
   }
+  if (screens.some((screen) => new URL(screen.path, base).origin !== base.origin)) {
+    throw new NotChecked("o path de toda tela precisa ficar no mesmo endereço do baseUrl");
+  }
   if (!screens.length) throw new NotChecked("nenhuma tela para conferir");
 
   const credential = login ? readCredential(base) : null;
@@ -285,22 +288,42 @@ async function main() {
     }
 
     await context.addInitScript(openShadow);
+    context.on("page", (tab) => {
+      tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+      tab.on("pageerror", (error) => problems.push(`erro de JavaScript: ${clean(error.message)}`));
+    });
     const page = await context.newPage();
     for (const selector of config.dismiss ?? []) {
       const button = page.locator(selector).first();
       await page.addLocatorHandler(button, () => button.click());
     }
-    page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
-    page.on("pageerror", (error) => problems.push(`erro de JavaScript: ${clean(error.message)}`));
     // Vale para qualquer origem: a API que a tela usa costuma ficar em outro endereço.
     const where = (address) => {
       const url = new URL(address);
       return (url.origin === base.origin ? "" : url.origin) + clean(url.pathname);
     };
-    page.on("response", (response) => {
+    // Pedidos em voo, de todas as abas.
+    const pending = new Set();
+    context.on("request", (request) => {
+      if (!["eventsource", "ping", "websocket"].includes(request.resourceType())) pending.add(request);
+    });
+    context.on("requestfinished", (request) => pending.delete(request));
+    // Espera meio segundo sem nada em voo. O que não termina no prazo vira problema.
+    const settle = async () => {
+      const deadline = Date.now() + stepTimeout;
+      for (let quiet = 0; quiet < 5; quiet = pending.size ? 0 : quiet + 1) {
+        if (Date.now() > deadline) {
+          for (const request of pending) problems.push(`a rede não parou: ${request.method()} ${where(request.url())}`);
+          return;
+        }
+        await page.waitForTimeout(100);
+      }
+    };
+    context.on("response", (response) => {
       if (response.status() >= 400) problems.push(`resposta ${response.status()} ${response.request().method()} ${where(response.url())}`);
     });
-    page.on("requestfailed", (request) => {
+    context.on("requestfailed", (request) => {
+      pending.delete(request);
       const why = request.failure()?.errorText ?? "";
       // Cancelado pelo app ou pela navegação, ou barrado pela trava (contado à parte).
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
@@ -337,19 +360,21 @@ async function main() {
     const out = join(resolve(args.out ?? join(tmpdir(), "conferir-telas")), hostName, new Date().toISOString().replace(/[:.]/g, "-"));
     let failures = 0;
     let checked = 0;
-    const settle = () => page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
     for (const [device, viewport] of Object.entries(viewports)) {
       await page.setViewportSize(viewport);
       for (const screen of screens) {
         if (screen.only && screen.only !== device) continue;
         // Encerra o que a tela anterior ainda estava buscando.
+        for (const tab of context.pages()) if (tab !== page) await tab.close();
         await page.goto("about:blank");
+        pending.clear();
         problems = [];
         blocked = [];
         const target = new URL(screen.path, base);
         checked++;
         const landing = () => {
-          const at = new URL(page.url()).pathname;
+          const url = new URL(page.url());
+          const at = url.origin === base.origin ? url.pathname : url.origin + url.pathname;
           if (at !== target.pathname && at !== screen.landsOn) throw new Error(`foi parar em ${at}`);
         };
         try {
@@ -361,7 +386,12 @@ async function main() {
           // Uma SPA pode desviar um pouco depois de a rede parar.
           await page.waitForTimeout(1_500);
           landing();
-          for (const step of screen.steps ?? []) await runStep(page, step, stepTimeout);
+          // O addLocatorHandler só dispara em clique: o que já está na tela é fechado aqui.
+          for (const selector of config.dismiss ?? []) {
+            const button = page.locator(selector).filter({ visible: true }).first();
+            if (await button.count()) await button.click({ timeout: 2_000 }).catch(() => {});
+          }
+          for (const step of screen.steps ?? []) await runStep(page, step, stepTimeout, settle);
           await settle();
           landing();
           const text = await page.evaluate(() => document.body.innerText.trim().length);

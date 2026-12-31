@@ -60,6 +60,12 @@ const pages = {
   "/pii-curto": `<h1>Curtos</h1><p>fixo 3456-7890 ok</p><p>cel 987654321 ok</p><p>antigo 34567890 ok</p><p>(11) 98765\u20114321</p>`,
   "/pii-atributos": `<h1>Atributos</h1><input type=button value="Ligar (11) 98765-4321"><input type=submit value="Enviar para maria@teste.local"><input placeholder="123.456.789-00">
     <select><option label="maria@teste.local">x</option></select><img src="/quebrada.png" alt="maria@teste.local"><span data-tel="(11) 98765-4321"></span><style>span::after{content:attr(data-tel)}</style>`,
+  "/oculto": `<h1>Linhas escondidas</h1><ul hidden><li class=row>A</li></ul>`,
+  "/erro-em-6s": `<h1>Erro que demora</h1><div id=e></div><button id=carregar onclick="fetch('/lento6').then(()=>{e.innerHTML='<p class=erro>Falhou ao carregar</p>'})">Carregar</button>`,
+  "/pendurada": `<h1>Consulta sem resposta</h1><script>fetch('/pendurado')</script>`,
+  "/popup500": `<h1>Abre outra aba</h1><a target=_blank href="/api/quebrada">abrir</a>`,
+  "/popup-erro": `<h1>Abre outra aba</h1><a target=_blank href="/excecao">abrir</a>`,
+  "/tour-ver": `<h1>Tela com apresentação</h1><div id=tour style="position:fixed;inset:0;background:#fff">Bem-vindo<button onclick="tour.remove();document.body.insertAdjacentHTML('beforeend','<p id=conteudo>Conteúdo</p>')">Pular</button></div>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -83,6 +89,8 @@ const server = http.createServer((req, res) => {
   if (path === "/nav-ok") return send(302, "", { location: "/ok" });
   if (path === "/r2x") return send(302, "", { location: "/r302" });
   if (path === "/rok") return send(302, "", { location: "/dado" });
+  if (path === "/lento6") return setTimeout(() => send(200, "ok"), 6_000);
+  if (path === "/pendurado") return; // nunca responde
   if (path === "/api/quebrada") return send(500, "erro");
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
@@ -437,6 +445,26 @@ try {
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /print: /);
   });
+  // Rodada 2: falso "passou" (agy 19-24, 35).
+  await caso("R6 min só conta o que aparece", () => reprova(screen("/oculto", [{ min: [".row", 1] }]), /esperava pelo menos 1/));
+  await caso("R6 absent espera a consulta lenta", () =>
+    reprova({ ...screen("/erro-em-6s", [{ click: "#carregar" }, { absent: ".erro" }]), stepTimeout: 15000 }, /não deveria aparecer/)
+  );
+  await caso("R6 consulta sem resposta reprova", () => reprova(screen("/pendurada"), /a rede não parou.*\/pendurado/));
+  await caso("R6 desvio para outra origem com o mesmo caminho", async () => {
+    pages["/vai-fora"] = `<h1>Manutenção</h1><script>location='http://127.0.0.1:${api.address().port}/vai-fora'</script>`;
+    await reprova(screen("/vai-fora"), /foi parar em http/);
+  });
+  await caso("R6 path com barra invertida", () => naoConferido(tela({ path: "/\\outro.invalid/x" }), /mesmo endereço/));
+  await caso("R6 erro HTTP em nova aba", () => reprova(screen("/popup500", [{ click: "a" }]), /500 GET \/api\/quebrada/));
+  await caso("R6 erro de JavaScript em nova aba", () => reprova(screen("/popup-erro", [{ click: "a" }]), /erro de JavaScript/));
+  await caso("R6 dismiss sem passo click", async () => {
+    const r = await run({ ...screen("/tour-ver", [{ see: "#conteudo" }]), dismiss: ["button:has-text('Pular')"] });
+    assert.equal(r.code, 0, r.out);
+  });
+  await caso("R6 login.path de outra origem", () =>
+    naoConferido({ ...screen("/ok"), login: { ...login, path: "http://localhost:1/login" } }, /mesmo endereço/)
+  );
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {
