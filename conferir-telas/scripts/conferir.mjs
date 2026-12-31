@@ -23,8 +23,20 @@ const viewports = { computador: { width: 1440, height: 900 }, celular: { width: 
 
 class NotChecked extends Error {}
 
+// Senha em uso, apagada de tudo que o script imprime.
+const secrets = [];
+// A saída vai só para este processo, nunca para o terminal.
+const READ_LOGIN = [
+  "$ErrorActionPreference = 'Stop'",
+  "if (-not (Test-Path -LiteralPath $env:CONFERIR_ARQUIVO)) { exit 3 }",
+  "$saved = Import-Clixml -LiteralPath $env:CONFERIR_ARQUIVO",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "@{ user = $saved.UserName; password = $saved.GetNetworkCredential().Password } | ConvertTo-Json -Compress"
+].join("; ");
+
 const clean = (text) =>
-  String(text)
+  secrets
+    .reduce((out, secret) => out.replaceAll(secret, "•••").replaceAll(encodeURIComponent(secret), "•••"), String(text))
     .replace(/\?[^\s"')]+/g, "?…")
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[e-mail]")
     .replace(/\+?\d[\d\s().\/-]{8,}\d/g, "[número]")
@@ -48,9 +60,13 @@ function readCredential(base) {
     return { user: process.env.CONFERIR_USER, password: process.env.CONFERIR_PASSWORD ?? "" };
   }
   const script = join(here, "salvar-login.ps1");
+  if (process.platform !== "win32") throw new NotChecked("o login salvo só existe no Windows");
+  const port = base.port || (base.protocol === "https:" ? "443" : "80");
+  const file = join(process.env.LOCALAPPDATA ?? "", "conferir-telas", `${base.hostname}-${port}.xml`);
   try {
-    const json = execFileSync("pwsh", ["-NoProfile", "-File", script, "-Url", base.origin, "-Ler"], {
+    const json = execFileSync("pwsh", ["-NoProfile", "-Command", READ_LOGIN], {
       encoding: "utf8",
+      env: { ...process.env, CONFERIR_ARQUIVO: file },
       stdio: ["ignore", "pipe", "ignore"]
     });
     return JSON.parse(json);
@@ -122,6 +138,7 @@ async function main() {
   if (!screens.length) throw new NotChecked("nenhuma tela para conferir");
 
   const credential = login ? readCredential(base) : null;
+  if (credential?.password) secrets.push(credential.password);
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
   try {
@@ -206,8 +223,8 @@ async function main() {
         await page.locator(login.submit).first().click({ timeout: stepTimeout });
         await page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout });
       } catch (error) {
-        // A mensagem do Playwright pode repetir o valor digitado: só a primeira linha, sem a senha.
-        const reason = clean(error.message.split("\n")[0].replaceAll(credential.password || "\0", "•••"));
+        // A mensagem do Playwright pode repetir o valor digitado: só a primeira linha.
+        const reason = clean(error.message.split("\n")[0]);
         throw new NotChecked(`login não funcionou em ${base.host}: ${reason} ${[...new Set(problems)].join("; ")}`);
       }
       loggingIn = false;

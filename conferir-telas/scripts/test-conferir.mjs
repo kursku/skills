@@ -1,8 +1,8 @@
 // Autoteste: site falso local. Uso: node test-conferir.mjs
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,6 +30,7 @@ const pages = {
   "/get302": `<h1>Leitura que redireciona</h1><script>fetch('/r302');fetch('/r2x')</script>`,
   "/getok": `<h1>Redirecionamento permitido</h1><div id=o></div><script>fetch('/rok').then(r=>r.text()).then(t=>o.textContent=t)</script>`,
   "/nav-ok": ``,
+  "/eco": `<h1>Erro que repete a senha</h1><script>throw new Error('recusada a senha senha-certa do robô')</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -184,6 +185,30 @@ try {
   await caso("4 navegação permitida segue", async () => {
     const r = await run({ ...screen("/ok"), screens: [{ name: "n", path: "/nav-ok", landsOn: "/ok", steps: [{ see: "text=Pedidos" }] }], blockGet: ["/pdf/"] });
     assert.equal(r.code, 0, r.out);
+  });
+
+  // Credencial (achados 5-7). O salvar-login.ps1 nunca é executado aqui: só lido.
+  const ps1 = readFileSync(join(here, "salvar-login.ps1"), "utf8");
+  await caso("5 nenhum script imprime a senha salva", async () => {
+    assert.doesNotMatch(ps1, /\$Ler|GetNetworkCredential|Import-Clixml/);
+  });
+  await caso("5 login salvo ainda é lido", async () => {
+    if (process.platform !== "win32") return;
+    // Credencial falsa, num LOCALAPPDATA falso.
+    const file = join(dir, "conferir-telas", `127.0.0.1-${server.address().port}.xml`);
+    mkdirSync(join(dir, "conferir-telas"), { recursive: true });
+    execFileSync("pwsh", ["-NoProfile", "-Command", "[pscredential]::new('robo@teste.local', (ConvertTo-SecureString 'senha-certa' -AsPlainText -Force)) | Export-Clixml -LiteralPath $env:ARQ"], { env: { ...process.env, ARQ: file } });
+    const r = await run(screen("/ok"), null);
+    rmSync(file);
+    assert.equal(r.code, 0, r.out);
+  });
+  await caso("6 senha em erro do app", async () => {
+    const r = await run(screen("/eco"));
+    assert.equal(r.code, 1, r.out);
+  });
+  await caso("7 só no Windows", async () => {
+    const guard = ps1.indexOf("Win32NT");
+    assert.ok(guard > 0 && guard < ps1.indexOf("Read-Host"), "não recusa outra plataforma antes de pedir a senha");
   });
 
   if (falhas.length) process.exitCode = 1;

@@ -1,24 +1,16 @@
 # Guarda o login da conta de conferência, criptografado para este usuário do Windows (DPAPI).
 # Uso, no terminal da própria pessoa:  pwsh -File salvar-login.ps1 -Url https://app.exemplo.com
-# -Ler é usado só pelo conferir.mjs. Nunca rode com -Ler num terminal ou sessão de agente: imprime a senha.
+# Só grava. Quem lê o arquivo é o conferir.mjs.
 param(
-  [Parameter(Mandatory)][uri]$Url,
-  [switch]$Ler
+  [Parameter(Mandatory)][uri]$Url
 )
 $ErrorActionPreference = 'Stop'
+# Fora do Windows o Export-Clixml grava a senha sem criptografia.
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Só funciona no Windows. Nada foi salvo.' }
 $local = $Url.Host -in 'localhost', '127.0.0.1'
 if ($Url.Scheme -ne 'https' -and -not $local) { throw 'Use um endereço https.' }
 $dir = Join-Path $env:LOCALAPPDATA 'conferir-telas'
-$file = Join-Path $dir ("{0}-{1}.xml" -f $Url.Host, $Url.Port)
-
-if ($Ler) {
-  if (-not [Console]::IsOutputRedirected) { throw 'A leitura é só para o conferir.mjs.' }
-  if (-not (Test-Path -LiteralPath $file)) { exit 3 }
-  $saved = Import-Clixml -LiteralPath $file
-  [Console]::OutputEncoding = [Text.Encoding]::UTF8
-  @{ user = $saved.UserName; password = $saved.GetNetworkCredential().Password } | ConvertTo-Json -Compress
-  return
-}
+$file = Join-Path $dir ("{0}-{1}.xml" -f $Url.IdnHost, $Url.Port)
 
 $user = Read-Host "Usuário ou e-mail da conta de conferência em $($Url.Host)"
 $password = Read-Host 'Senha' -AsSecureString
