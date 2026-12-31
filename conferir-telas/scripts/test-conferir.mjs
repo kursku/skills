@@ -524,6 +524,22 @@ try {
     const r = await run(screen("/ok"), "senha-certa", ["--so", ""]);
     assert.equal(r.code, 2, r.out);
   });
+  for (const [name, config, diagnostic, extra] of [
+    ["nome só com espaços", tela({ name: "   " }), /name/],
+    ["only como array", tela({ only: ["computador"] }), /only/],
+    ["min com terceiro item", tela({ steps: [{ min: [".row", 1, 2] }] }), /min/],
+    ["landsOn como número", tela({ landsOn: 42 }), /landsOn/],
+    ["seletor inválido em tela fora do filtro", {
+      ...tela(), screens: [...tela().screens, { name: "outra", path: "/ok", steps: [{ see: "[x" }] }]
+    }, /seletor inválido/, ["--so", "t"]]
+  ]) {
+    await caso(`H2 ${name}`, async () => {
+      const r = await run(config, "senha-certa", extra);
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, diagnostic);
+      assert.deepEqual(hits, [], "configuração inválida não pode abrir o app");
+    });
+  }
   await caso("R7 aviso de alteração não salva não trava a próxima tela", async () => {
     const r = await run({ ...screen("/ok"), screens: [{ name: "a", path: "/sujo", steps: [{ click: "#editar" }] }, { name: "b", path: "/ok" }] });
     assert.equal(r.code, 0, r.out);

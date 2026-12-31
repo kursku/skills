@@ -124,7 +124,7 @@ function validate(config) {
   const bad = (why) => {
     throw new NotChecked(`configuração inválida: ${why}`);
   };
-  const text = (value) => typeof value === "string" && value !== "";
+  const text = (value) => typeof value === "string" && value.trim() !== "";
   const object = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
   const only = (value, fields, where) => {
     if (!object(value)) bad(`${where} precisa ser um objeto`);
@@ -168,7 +168,8 @@ function validate(config) {
     if (names.has(file)) bad(`${where}: outra tela já usa o mesmo nome de arquivo`);
     names.add(file);
     if (!text(screen.path) || !screen.path.startsWith("/") || screen.path.startsWith("//")) bad(`${where}: path precisa começar com /`);
-    if (screen.only !== undefined && !Object.hasOwn(viewports, screen.only)) bad(`${where}: only é "computador" ou "celular"`);
+    if (screen.only !== undefined && (!text(screen.only) || !Object.hasOwn(viewports, screen.only))) bad(`${where}: only é "computador" ou "celular"`);
+    if (screen.landsOn !== undefined && !text(screen.landsOn)) bad(`${where}: landsOn precisa ser um texto`);
     if (screen.steps !== undefined && !Array.isArray(screen.steps)) bad(`${where}: steps precisa ser uma lista`);
     for (const step of screen.steps ?? []) {
       const [kind, ...more] = Object.keys(object(step) ? step : {});
@@ -176,7 +177,7 @@ function validate(config) {
         bad(`${where}: passo desconhecido ${JSON.stringify(step)} (use um de see, absent, min ou click)`);
       }
       const value = step[kind];
-      const ok = kind === "min" ? Array.isArray(value) && text(value[0]) && Number.isInteger(value[1]) && value[1] > 0 : text(value);
+      const ok = kind === "min" ? Array.isArray(value) && value.length === 2 && text(value[0]) && Number.isInteger(value[1]) && value[1] > 0 : text(value);
       if (!ok) bad(`${where}: valor inválido em ${kind}`);
     }
   }
@@ -377,7 +378,7 @@ async function main() {
       ...mask,
       ...(config.dismiss ?? []),
       ...(login ? [login.user, login.password, login.submit, login.ok] : []),
-      ...screens.flatMap((screen) => (screen.steps ?? []).map((step) => step.see ?? step.absent ?? step.click ?? step.min[0]))
+      ...config.screens.flatMap((screen) => (screen.steps ?? []).map((step) => step.see ?? step.absent ?? step.click ?? step.min[0]))
     ];
     for (const selector of selectors) {
       await page.locator(selector).count().catch(() => {
