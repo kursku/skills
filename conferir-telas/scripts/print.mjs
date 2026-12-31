@@ -115,7 +115,9 @@ function cover({ patterns, secrets }) {
       }
       for (const pseudo of pseudos) {
         const style = getComputedStyle(element, pseudo);
-        if (style.visibility === "visible" && style.display !== "none" && personal(style.content)) return true;
+        if (style.visibility !== "visible" || style.display === "none" || !personal(style.content)) continue;
+        const { width, height } = element.getBoundingClientRect();
+        if (width > 0 && height > 0) return true;
       }
     }
     return false;

@@ -468,6 +468,17 @@ try {
     pages["/pii-visivel"] = '<p>ana<span hidden>!</span>@example.com</p>';
     await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
   });
+  await caso("R6pseudo pseudo-elementos ocultos ou sem área permitem o print", async () => {
+    pages["/pii-oculta"] = `<h1>Contatos ocultos</h1>
+      <style>span::before,span::after{content:attr(data-email)}</style>
+      <span style="display:none"></span><div hidden><span></span></div>
+      <span style="visibility:hidden"></span><div style="visibility:hidden"><span></span></div>
+      <span style="display:block;width:0;height:0;overflow:hidden"></span>`;
+    const seen = await naCaptura("/pii-oculta", () => {
+      for (const span of document.querySelectorAll("span")) span.dataset.email = "oculto@teste.local";
+    });
+    assert.match(seen, /Contatos ocultos/);
+  });
   await caso("R6frame iframe criado após a máscara recebe cobertura antes do print", async () => {
     const seen = await naCaptura("/pii-tarde", null, null, () => {
       const frame = document.createElement("iframe");
