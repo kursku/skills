@@ -5,7 +5,7 @@ description: Use when a web app was just published or deployed and its screens n
 
 # Conferir telas
 
-Você confere as telas, não a pessoa. O script abre o app publicado, entra com uma conta de conferência, passa pelas telas no computador e no celular e diz o que falhou. Fora o login, todo envio (POST, PUT, PATCH, DELETE, WebSocket) é bloqueado no navegador.
+Você confere as telas, não a pessoa. O script abre o app publicado, entra com uma conta de conferência, passa pelas telas no computador e no celular e diz o que falhou. Fora o login e o que estiver em `allowPost`, o navegador barra POST, PUT, PATCH, DELETE e mensagem de WebSocket enviados pela página, e desliga Worker e SharedWorker. Um envio barrado reprova a tela.
 
 ## Passos
 
@@ -19,7 +19,7 @@ Você confere as telas, não a pessoa. O script abre o app publicado, entra com 
 |---|---|---|
 | 0 | Passou | Relate as telas conferidas |
 | 1 | Alguma tela falhou | Abra o print, ache a causa no código e relate |
-| 2 | **Não conferido** | Relate como não conferido, com o motivo e o comando que o script mostrou. Não é "passou" |
+| 2 | **Não conferido** (sem login, configuração inválida, app fora do ar) | Relate como não conferido, com o motivo e o comando que o script mostrou, se houver. Não é "passou" |
 
 5. Relate nesta ordem: resultado, telas que falharam e por quê, o que o script não cobre.
 
@@ -27,13 +27,15 @@ Você confere as telas, não a pessoa. O script abre o app publicado, entra com 
 
 Saída 2 com "sem login salvo": a pessoa cria no app uma conta só para isso, com o menor papel que enxerga as telas (se só o administrador enxerga, a pessoa decide entre essa conta e deixar a tela de fora), faz a primeira troca de senha se o app exigir, e roda no terminal dela o comando que o script mostrou. A senha fica criptografada no Windows dela.
 
-A senha não passa por você: não peça no chat, não leia o arquivo, não rode `salvar-login.ps1 -Ler`, não use a conta pessoal de ninguém.
+A senha não passa por você: não peça no chat, não rode `salvar-login.ps1`, não abra nem descriptografe o arquivo salvo (nem copiando o comando que o `conferir.mjs` usa), não use a conta pessoal de ninguém. O login salvo só funciona no Windows.
 
 ## Limites
 
-- Bloqueio que aparece em "bloqueado pela trava" e quebra a tela: libere em `allowPost` só o endereço que comprovadamente apenas lê, como uma busca feita por POST. Se grava, a tela fica fora e você relata isso.
+- "bloqueado pela trava": se o endereço comprovadamente só lê (busca feita por POST), libere em `allowPost`. Se grava e a tela mostra tudo sem ele (ex.: métrica de uso), ponha `allowBlocked: true` na tela e diga isso no relato. Se a tela precisa dele, ela fica fora e você relata isso.
 - GET que tem efeito (registra acesso, baixa PDF, dispara algo): ponha em `blockGet`.
+- A trava não promete nada sobre WebRTC e WebTransport, nem sobre o que `allowPost`, `allowWebSocket` ou `allowWorkers` liberarem.
 - Não cobre: salvar, enviar, permissões de outros papéis, aparência. Para aparência, use `--prints` e olhe.
-- Prints ficam fora do repo, com CPF, telefone e e-mail cobertos. Nomes só com `mask`. Não publique.
+- Não percebe: consulta que nunca responde, desvio que acontece bem depois de a tela carregar (mais de cerca de 1,5 s sem rede), rota que muda só depois do `#`, dado errado ou faltando que nenhum passo procura.
+- Prints ficam fora do repo. São cobertos, no texto da página (inclusive shadow DOM criado por script e iframes já abertos na hora do print): e-mail, números com 10 ou mais caracteres (telefone, CPF) e campos de formulário. **Não** são cobertos: nomes (use `mask`), números curtos, imagens, canvas e texto gerado por CSS. Olhe antes de compartilhar e não publique.
 
-Depois de mudar o script: `node scripts/test-conferir.mjs`.
+Depois de mudar o script: `node scripts/test-conferir.mjs` (leva alguns minutos; usa site falso local).
