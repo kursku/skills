@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { checkShadow, PrintNotChecked, PERSONAL, PersonalVisible, takePrint } from "./print.mjs";
+import { checkShadow, inspectPage, PrintNotChecked, PERSONAL, PersonalVisible, takePrint } from "./print.mjs";
 
 let args;
 const OPTIONS = {
@@ -375,6 +375,14 @@ async function main() {
       if (/ERR_ABORTED/.test(why) && ["fetch", "xhr"].includes(request.resourceType())) aborted.add(request);
       if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/.test(why)) problems.push(`sem resposta ${request.method()} ${where(request.url())} (${why})`);
     });
+    const requestProblems = () => {
+      const found = new Set(problems);
+      for (const request of aborted) {
+        if (!answered.has(request)) found.add(`pedido cancelado sem resposta: ${request.method()} ${where(request.url())}`);
+      }
+      return [...found];
+    };
+    const blockedProblems = () => [...new Set(blocked)].map((entry) => `bloqueado pela trava: ${clean(entry)}`);
 
     // Erro de sintaxe num seletor é configuração, não tela que falhou.
     const selectors = [
@@ -389,6 +397,7 @@ async function main() {
       });
     }
 
+    let failures = 0;
     if (login) {
       loggingIn = true;
       let entered;
@@ -418,16 +427,18 @@ async function main() {
       }
       loggingIn = false;
       loginOpen = false;
-      if (!accepted || !entered) {
-        const reason = accepted ? "login.ok não apareceu depois do envio" : "o POST autorizado de login não teve resposta de sucesso";
-        console.log(`FALHOU  login em ${base.host}: ${reason}`);
-        for (const problem of new Set([...problems, ...blocked.map((entry) => `bloqueado pela trava: ${clean(entry)}`)])) console.log(`    - ${problem}`);
-        return 1;
-      }
+      if (accepted && entered) await settle();
+      const found = [...requestProblems(), ...blockedProblems()];
+      if (!accepted) found.unshift("o POST autorizado de login não teve resposta de sucesso");
+      else if (!entered) found.unshift("login.ok não apareceu depois do envio");
+      if (found.length) failures++;
+      console.log(`${found.length ? "FALHOU" : "passou"}  login em ${base.host}`);
+      for (const problem of found) console.log(`    - ${problem}`);
+      if (!accepted || !entered) return 1;
     }
 
     const out = join(resolve(args.out ?? join(tmpdir(), "conferir-telas")), hostName, new Date().toISOString().replace(/[:.]/g, "-"));
-    let failures = 0;
+    let uncheckedPrints = 0;
     let checked = 0;
     for (const [device, viewport] of Object.entries(viewports)) {
       await page.setViewportSize(viewport);
@@ -467,7 +478,7 @@ async function main() {
           for (const step of screen.steps ?? []) await runStep(page, step, stepTimeout, settle);
           await settle();
           landing();
-          const text = await page.evaluate(() => document.body.innerText.trim().length);
+          const text = await page.evaluate(inspectPage);
           if (text < 10) problems.push("tela vazia");
           const extra = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           if (device === "celular" && extra > 1) problems.push(`tela ${extra}px mais larga que o celular`);
@@ -475,38 +486,38 @@ async function main() {
           if (error instanceof NotChecked) throw error;
           broken.push(clean(error.message.split("\n")[0]));
         }
-        for (const request of aborted) {
-          if (!answered.has(request)) problems.push(`pedido cancelado sem resposta: ${request.method()} ${where(request.url())}`);
-        }
-        const found = [...broken, ...new Set(problems)].filter((problem) => broken.includes(problem) || !matches(config.ignore, problem));
-        const held = [...new Set(blocked)].map(clean);
         // Tela que lê por POST passaria vazia: o bloqueio reprova. O ignore não o esconde.
-        found.push(...held.map((entry) => `bloqueado pela trava: ${entry}`));
+        const found = [...broken, ...requestProblems().filter((problem) => !matches(config.ignore, problem)), ...blockedProblems()];
         let printStatus;
-        if (found.length || args.prints) {
-          mkdirSync(out, { recursive: true });
-          const file = join(out, `${device}-${fileName(screen.name)}.png`);
-          try {
+        let printProblem;
+        try {
+          if (found.length || args.prints) {
+            mkdirSync(out, { recursive: true });
+            const file = join(out, `${device}-${fileName(screen.name)}.png`);
             await takePrint(page, file, mask, secrets);
             printStatus = `print: ${file}`;
-          } catch (error) {
-            if (error instanceof PrintNotChecked) throw new NotChecked(error.message);
-            if (error instanceof PersonalVisible) found.push(error.message);
-            else printStatus = `print não saiu: ${clean(error.message.split("\n")[0])}`;
+          } else {
+            await checkShadow(page);
           }
-        } else {
-          await checkShadow(page);
+        } catch (error) {
+          if (error instanceof PersonalVisible) found.push(error.message);
+          else printProblem = error instanceof PrintNotChecked ? error.message : clean(error.message.split("\n")[0]);
         }
         const failed = found.length > 0;
         if (failed) failures++;
-        console.log(`${failed ? "FALHOU" : "passou"}  ${device}  ${screen.name}`);
+        if (printProblem) uncheckedPrints++;
+        const status = failed ? "FALHOU" : printProblem ? "NÃO CONFERIDO" : "passou";
+        console.log(`${status}  ${device}  ${screen.name}${!failed && printProblem ? `: print: ${printProblem}` : ""}`);
         for (const problem of found) console.log(`    - ${problem}`);
+        if (failed && printProblem) console.log(`    NÃO CONFERIDO: print: ${printProblem}`);
         if (printStatus) console.log(`    ${printStatus}`);
       }
     }
     if (!checked) throw new NotChecked("nenhuma tela foi executada");
-    console.log(failures ? `\n${failures} falha(s) em ${base.host}.` : `\nTodas as telas passaram em ${base.host}.`);
-    return failures ? 1 : 0;
+    if (failures) console.log(`\n${failures} falha(s) em ${base.host}.`);
+    if (uncheckedPrints) console.log(`\n${uncheckedPrints} print(s) sem conferir em ${base.host}.`);
+    if (!failures && !uncheckedPrints) console.log(`\nTodas as telas passaram em ${base.host}.`);
+    return failures ? 1 : uncheckedPrints ? 2 : 0;
   } finally {
     await browser.close();
   }

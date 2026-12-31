@@ -236,7 +236,8 @@ try {
   // A navegação bloqueada deixa o quadro com a origem opaca da página de erro do navegador.
   r = await run(screen("/form-quadro"));
   assert.deepEqual(hits.filter((h) => !h.startsWith("GET")), ["POST /api/entrar"]);
-  assert.equal(r.code, 2, r.out);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /bloqueado pela trava: POST \/api\/form/);
   assert.match(r.out, /NÃO CONFERIDO.*outra origem/);
 
   for (const [path, steps, text] of [
@@ -472,7 +473,7 @@ try {
     await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
   });
   await caso("R7pseudo ::before fixo em caixa de tamanho zero impede o print", async () => {
-    pages["/pii-fixo"] = `<h1>Contatos</h1><div></div>
+    pages["/pii-fixo"] = `<h1>Dados de contato</h1><div></div>
       <style>div{width:0;height:0}div::before{position:fixed;visibility:visible;content:"ana@teste.local"}</style>`;
     const r = await comPrint("/pii-fixo", "fixo");
     semArquivo("fixo");
@@ -508,14 +509,14 @@ try {
     semArquivo("xml");
   });
   await caso("R7origem iframe em outra porta impede o print mesmo sem raiz fechada", async () => {
-    pages["/pii-porta"] = `<h1>Contato</h1><iframe src="http://127.0.0.1:${api.address().port}/aberto"></iframe>`;
+    pages["/pii-porta"] = `<h1>Dados de contato</h1><iframe src="http://127.0.0.1:${api.address().port}/aberto"></iframe>`;
     const r = await comPrint("/pii-porta", "porta");
     semArquivo("porta");
     assert.equal(r.code, 2, r.out);
     assert.match(r.out, /NÃO CONFERIDO.*outra origem/);
   });
   await caso("R7origem iframe de outro site com raiz fechada impede o print", async () => {
-    pages["/pii-outra"] = `<h1>Contato</h1><iframe src="http://localhost:${api.address().port}/fechado"></iframe>`;
+    pages["/pii-outra"] = `<h1>Dados de contato</h1><iframe src="http://localhost:${api.address().port}/fechado"></iframe>`;
     const r = await comPrint("/pii-outra", "outra");
     assert.ok(hits.includes("EXT GET /fechado"));
     semArquivo("outra");
@@ -800,6 +801,57 @@ try {
     stepTimeout: 1500,
     screens: [{ name: "painel", path: "/pub-login-sem-envio", only: "computador" }]
   }, /FALHOU +login/));
+
+  await caso("R8 login bem-sucedido registra escrita bloqueada e erros", async () => {
+    pages["/pub-login-com-erros"] = `${pages["/pub-spa"]}<script>
+      fetch('/api/quebrada');fetch('/api/gravar-no-login',{method:'POST'}).catch(()=>{});
+      throw new Error('erro no login sintético');</script>`;
+    const r = await run({
+      ...screen("/ok"),
+      login: { ...login, path: "/pub-login-com-erros", ok: "nav" },
+      ignore: ["POST /api/gravar-no-login"]
+    });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /FALHOU +login[^\n]*\n(?:    - [^\n]*\n)*    - bloqueado pela trava: POST \/api\/gravar-no-login/);
+    assert.match(r.out, /resposta 500 GET \/api\/quebrada/);
+    assert.match(r.out, /erro de JavaScript: erro no login sintético/);
+    assert.match(r.out, /passou +celular +\/ok/);
+    assert.ok(!hits.includes("POST /api/gravar-no-login"));
+  });
+
+  await caso("R8 tela com texto apenas em shadow DOM aberto", async () => {
+    pages["/pub-shadow-texto"] = `<div id=app></div><script>
+      app.attachShadow({mode:'open'}).innerHTML='<article></article>';
+      app.shadowRoot.querySelector('article').attachShadow({mode:'open'}).innerHTML='<h1>Pedidos no painel</h1>';
+      </script>`;
+    const r = await run({ screens: [{ name: "shadow", path: "/pub-shadow-texto", only: "computador" }] });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /passou +computador +shadow/);
+  });
+
+  await caso("R8 print não conferido preserva HTTP 500 e continua nas telas seguintes", async () => {
+    const quadro = `<iframe src="http://127.0.0.1:${api.address().port}/aberto"></iframe>`;
+    pages["/pub-print-incompleto"] = `<h1>Quadro de outro endereço</h1>${quadro}`;
+    pages["/pub-print-com-erro"] = `${pages["/api500"]}${quadro}`;
+    pages["/pub-print-ok"] = '<h1>Pedidos no painel</h1>';
+    const screens = [
+      { name: "incompleto", path: "/pub-print-incompleto", only: "computador" },
+      { name: "erro", path: "/pub-print-com-erro", only: "computador" },
+      { name: "painel", path: "/pub-print-ok" }
+    ];
+    for (const flags of [[], ["--prints"]]) {
+      const mixed = await run({ screens }, undefined, flags);
+      assert.equal(mixed.code, 1, mixed.out);
+      assert.match(mixed.out, /FALHOU +computador +erro\s+- resposta 500 GET \/api\/quebrada\s+NÃO CONFERIDO[^\n]*quadro de outra origem/);
+      assert.match(mixed.out, /passou +computador +painel/);
+      assert.match(mixed.out, /passou +celular +painel/);
+      const incomplete = await run({ screens: [screens[0], screens[2]] }, undefined, flags);
+      assert.equal(incomplete.code, 2, incomplete.out);
+      assert.match(incomplete.out, /NÃO CONFERIDO[^\n]*quadro de outra origem/);
+      assert.match(incomplete.out, /passou +celular +painel/);
+      assert.doesNotMatch(incomplete.out, /Todas as telas passaram/);
+    }
+  });
 
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");

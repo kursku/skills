@@ -34,8 +34,32 @@ export async function checkShadow(page) {
   }
 }
 
-// Roda dentro de cada quadro e continua valendo para o que for desenhado depois.
-function cover({ patterns, secrets }) {
+// Roda no navegador: sem opções mede o texto; com opções instala a máscara do print.
+export function inspectPage(options) {
+  const visibleText = (root) => {
+    let text = "";
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement ?? root.host;
+      if (getComputedStyle(parent).visibility !== "visible") continue;
+      range.selectNodeContents(node);
+      if (range.getClientRects().length) text += node.data;
+    }
+    return text;
+  };
+  if (!options) {
+    const read = (root) => {
+      let text = visibleText(root);
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) text += read(element.shadowRoot);
+      }
+      return text;
+    };
+    return document.body ? read(document.body).trim().length : 0;
+  }
+  const { patterns, secrets } = options;
   const regexes = patterns.map(([source, flags]) => new RegExp(source, flags));
   const sheet = new CSSStyleSheet();
   // Campo preenchido depois e iframe criado depois ficam invisíveis.
@@ -93,17 +117,7 @@ function cover({ patterns, secrets }) {
   };
   // O estilo da página pode vencer a máscara. Confira o resultado no DOM e no CSS calculado.
   const exposed = (root) => {
-    let text = "";
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const parent = node.parentElement ?? root.host;
-      if (getComputedStyle(parent).visibility !== "visible") continue;
-      range.selectNodeContents(node);
-      if (range.getClientRects().length) text += node.data;
-    }
-    if (personal(text)) return true;
+    if (personal(visibleText(root))) return true;
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) {
         const result = exposed(element.shadowRoot);
@@ -140,7 +154,7 @@ function cover({ patterns, secrets }) {
 
 async function coverFrame(frame, options) {
   try {
-    await frame.evaluate(cover, options);
+    await frame.evaluate(inspectPage, options);
   } catch {
     throw new PrintNotChecked("não foi possível cobrir o quadro");
   }

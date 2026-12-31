@@ -19,7 +19,7 @@ Você confere as telas, não a pessoa. O script abre o app publicado, entra com 
 |---|---|---|
 | 0 | Passou | Relate as telas conferidas |
 | 1 | Alguma tela ou o login falhou | Abra o print (login não tem), ache a causa no código e relate |
-| 2 | **Não conferido** (sem login, configuração inválida, app fora do ar) | Relate como não conferido, com o motivo e o comando que o script mostrou, se houver. Não é "passou" |
+| 2 | **Não conferido** (sem login, configuração inválida, app fora do ar ou print não conferido) | Relate como não conferido, com o motivo e o comando que o script mostrou, se houver. Não é "passou" |
 
 5. Relate nesta ordem: resultado, telas que falharam e por quê, o que o script não cobre.
 
@@ -39,6 +39,6 @@ A senha não passa por você: não peça no chat, não rode `salvar-login.ps1`, 
 - Não percebe: desvio que acontece bem depois de a tela carregar (mais de cerca de 1,5 s sem rede), rota que muda só depois do `#`, dado errado ou faltando que nenhum passo procura.
 - Prints ficam fora do repo. São cobertos, no texto da página (inclusive shadow DOM criado por script e iframes de mesma origem já abertos na hora do print): e-mail, telefone, CPF e outros números de 8 dígitos ou mais, campos de formulário, `placeholder`, `label`, `alt` e texto de `::marker`. **Não** são cobertos: nomes (use `mask`), números curtos, imagens e canvas. Olhe antes de compartilhar e não publique.
 
-- Dado pessoal que sobra visível após a máscara reprova a tela (saída 1). Frame de outra origem, frame que navega durante a captura e shadow root fechado deixam a tela como não conferida (saída 2). O mesmo vale para quadro sem máscara ou dado pessoal em `::before` ou `::after`, mesmo oculto. Em todos esses casos, o script descarta o print.
+- Dado pessoal que sobra visível após a máscara reprova a tela. Frame de outra origem, frame que navega durante a captura, shadow root fechado, quadro sem máscara ou dado pessoal em `::before` ou `::after`, mesmo oculto, deixam o print como não conferido. O script descarta esse print, relata as falhas já encontradas e segue com as outras telas. A saída é 1 se houver falha e 2 se houver print não conferido sem nenhuma falha.
 
 Depois de mudar o script: `node scripts/test-conferir.mjs` (leva alguns minutos; usa site falso local).
