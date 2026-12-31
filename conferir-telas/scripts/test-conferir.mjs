@@ -43,6 +43,8 @@ const pages = {
   "/clica-e-sai": `<h1>Clique que leva ao login</h1><button id=sair onclick="history.pushState(0,'','/login')">Sair</button>`,
   "/rpc": `<h1>Tela que lê por POST</h1><script>fetch('/api/rpc',{method:'POST'}).catch(()=>{})</script>`,
   "/wssend": `<h1>Tela que pede dado por WebSocket</h1><script>const s=new WebSocket('ws://'+location.host+'/sock');s.onopen=()=>s.send('assina')</script>`,
+  "/pub-spa": `<h1>App</h1><input name=email><input type=password><button onclick="fetch('/api/entrar',{method:'POST',body:JSON.stringify(document.querySelector('[type=password]').value)}).then(r=>{if(r.ok)menu()})">Entrar</button><script>
+    function menu(){document.body.insertAdjacentHTML('beforeend','<nav>Menu do painel</nav>')}if(document.cookie.includes('s=1'))menu()</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -70,7 +72,7 @@ const server = http.createServer((req, res) => {
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
   if (!(path in pages)) return send(200, "ok");
-  if (path.startsWith("/pii")) return send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
+  if (path.startsWith("/pii") || path.startsWith("/pub")) return send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
   if (!req.headers.cookie?.includes("s=1")) return send(302, "", { location: "/login" });
   send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
 });
@@ -115,7 +117,7 @@ const screen = (path, steps = []) => ({ login, stepTimeout: 1500, screens: [{ na
 
 const falhas = [];
 async function caso(nome, fn) {
-  if (process.env.CASO && !nome.startsWith(process.env.CASO + " ")) return;
+  if (process.env.CASO && !new RegExp(`^(${process.env.CASO}) `).test(nome)) return;
   try {
     await fn();
     console.log(`verde ${nome}`);
@@ -160,8 +162,8 @@ try {
 
   // Não conseguir conferir nunca é "passou".
   r = await run(screen("/ok"), "senha-errada");
-  assert.equal(r.code, 2, r.out);
-  assert.match(r.out, /NÃO CONFERIDO/);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /FALHOU +login/);
   r = await run(screen("/ok"), null);
   assert.equal(r.code, 2, r.out);
   assert.match(r.out, /salvar-login\.ps1/);
@@ -291,7 +293,10 @@ try {
   await caso("13 API fora do ar", () => reprova(screen("/apifora"), /sem resposta GET/));
   await caso("14 desvio atrasado", () => reprova(screen("/spa"), /foi parar em \/login/));
   await caso("14 desvio depois de um passo", () => reprova(screen("/clica-e-sai", [{ click: "#sair" }]), /foi parar em \/login/));
-  await caso("15 login.ok que já existe no login", () => naoConferido({ ...screen("/ok"), login: { ...login, ok: "h1" } }, /rota de login/, "senha-errada"));
+  await caso("15 login.ok que já existe no login", async () => {
+    await naoConferido({ ...screen("/ok"), login: { ...login, ok: "h1" } }, /já existe antes/);
+    assert.ok(!hits.includes("POST /api/entrar"), "enviou a senha com configuração errada");
+  });
   await caso("16 tela sem path", () => naoConferido(tela({ path: undefined }), /path/));
   await caso("16 steps escrito errado", () => naoConferido(tela({ stpes: [{ see: "#x" }] }), /stpes/));
   await caso("16 passo desconhecido", () => naoConferido(tela({ steps: [{ digitar: "x" }] }), /passo desconhecido/));
@@ -326,6 +331,17 @@ try {
   await caso("19 app fora do ar, com blockGet", () => naoConferido({ baseUrl: foraDoAr, blockGet: ["/pdf/"], screens: [{ name: "t", path: "/ok" }] }, /NÃO CONFERIDO/));
   await caso("19 app fora do ar, com login", () => naoConferido({ ...screen("/ok"), baseUrl: foraDoAr }, /NÃO CONFERIDO/));
 
+  // Rodada 2: login.ok ausente antes do envio, presente depois.
+  const spa = { ...login, path: "/pub-spa", ok: "nav" };
+  await caso("R1 SPA que fica na mesma rota", async () => {
+    const r = await run({ login: spa, stepTimeout: 1500, screens: [{ name: "painel", path: "/pub-spa", steps: [{ see: "nav" }] }] });
+    assert.equal(r.code, 0, r.out);
+  });
+  await caso("R1 SPA com senha errada falha", async () => {
+    const r = await run({ login: spa, stepTimeout: 1500, screens: [{ name: "painel", path: "/pub-spa" }] }, "senha-errada");
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /FALHOU +login/);
+  });
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {

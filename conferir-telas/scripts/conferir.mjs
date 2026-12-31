@@ -267,24 +267,28 @@ async function main() {
 
     if (login) {
       loggingIn = true;
+      let entered;
       try {
         await page.goto(new URL(login.path, base).href);
         if (new URL(page.url()).origin !== base.origin) throw new Error("o login redirecionou para outro endereço");
-        const loginRoutes = [new URL(login.path, base).pathname, new URL(page.url()).pathname];
         await page.locator(login.user).fill(credential.user, { timeout: stepTimeout });
         await page.locator(login.password).fill(credential.password, { timeout: stepTimeout });
+        // Se login.ok já está na tela de login, ele não prova que o login entrou.
+        if (await page.locator(login.ok).count()) throw new NotChecked(`configuração inválida: login.ok (${login.ok}) já existe antes do envio do login`);
         await page.locator(login.submit).first().click({ timeout: stepTimeout });
-        // login.ok sozinho não basta: o seletor pode existir na própria tela de login.
-        await page.waitForURL((url) => !loginRoutes.includes(url.pathname), { timeout: stepTimeout, waitUntil: "commit" }).catch(() => {
-          throw new Error("continuou na rota de login");
-        });
-        await page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout });
+        entered = await page.locator(login.ok).first().waitFor({ state: "visible", timeout: stepTimeout }).then(() => true, () => false);
       } catch (error) {
+        if (error instanceof NotChecked) throw error;
         // A mensagem do Playwright pode repetir o valor digitado: só a primeira linha.
         const reason = clean(error.message.split("\n")[0]);
         throw new NotChecked(`login não funcionou em ${base.host}: ${reason} ${[...new Set(problems)].join("; ")}`);
       }
       loggingIn = false;
+      if (!entered) {
+        console.log(`FALHOU  login em ${base.host}: login.ok não apareceu depois do envio`);
+        for (const problem of new Set([...problems, ...blocked.map((entry) => `bloqueado pela trava: ${clean(entry)}`)])) console.log(`    - ${problem}`);
+        return 1;
+      }
     }
 
     const out = join(resolve(args.out ?? join(tmpdir(), "conferir-telas")), base.hostname, new Date().toISOString().replace(/[:.]/g, "-"));
