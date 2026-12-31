@@ -7,24 +7,21 @@ export const PERSONAL = [
   /(?<!\d)(?:9\s?)?\d{4}[\s\u2010-\u2015\u2212-]?\d{4}(?!\d)/gu // telefone sem DDD
 ];
 
-// Instalar antes dos scripts do app, inclusive dos que guardam attachShadow.
-export function trackShadow() {
-  let closed = false;
-  Object.defineProperty(window, "__conferirClosedShadow", { get: () => closed });
-  const attach = Element.prototype.attachShadow;
-  Element.prototype.attachShadow = function (options) {
-    const root = attach.call(this, options);
-    if (root.mode === "closed") closed = true;
-    return root;
-  };
-}
-
-export class ClosedShadow extends Error {}
+export class PrintNotChecked extends Error {}
 export class PersonalVisible extends Error {}
 
+function hasClosedShadow(node) {
+  return node.shadowRootType === "closed" || node.shadowRoots?.some(hasClosedShadow) ||
+    node.children?.some(hasClosedShadow) || (node.contentDocument && hasClosedShadow(node.contentDocument));
+}
+
 export async function checkShadow(page) {
-  for (const frame of page.frames()) {
-    if (await frame.evaluate(() => window.__conferirClosedShadow)) throw new ClosedShadow("shadow root fechado");
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+    if (hasClosedShadow(root)) throw new PrintNotChecked("shadow root fechado");
+  } finally {
+    await session.detach();
   }
 }
 
@@ -140,13 +137,11 @@ function cover({ patterns, secrets }) {
 }
 
 async function verify(page, rescan) {
+  await checkShadow(page);
   for (const frame of page.frames()) {
-    const result = await frame.evaluate((rescan) => {
-      if (window.__conferirClosedShadow) return "closed";
-      if (window.__conferirPrint(rescan)) return "personal";
-    }, rescan);
-    if (result === "closed") throw new ClosedShadow("shadow root fechado");
-    if (result === "personal") throw new PersonalVisible("dado pessoal visível após a máscara");
+    if (await frame.evaluate((rescan) => window.__conferirPrint(rescan), rescan)) {
+      throw new PersonalVisible("dado pessoal visível após a máscara");
+    }
   }
 }
 
@@ -158,7 +153,6 @@ export async function takePrint(page, file, mask, secrets = []) {
   page.on("framenavigated", onMove);
   try {
     // Se algum quadro não puder ser coberto, o erro sobe e não há print.
-    await checkShadow(page);
     for (const frame of page.frames()) await frame.evaluate(cover, { patterns, secrets });
     await verify(page, true);
     const image = await page.screenshot({ mask: page.frames().flatMap((frame) => mask.map((selector) => frame.locator(selector))) });

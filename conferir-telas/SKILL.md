@@ -31,6 +31,7 @@ A senha não passa por você: não peça no chat, não rode `salvar-login.ps1`, 
 
 ## Limites
 
+- A conferência pressupõe uma página do próprio projeto. Páginas que sabotam a verificação de propósito ficam fora do escopo.
 - "bloqueado pela trava": se o endereço comprovadamente só lê (busca feita por POST), libere em `allowPost`. `allowWrite` deixa a gravação **chegar ao servidor**: só com o ok da pessoa, para o que pode ser gravado a cada conferência (ex.: métrica de uso), e diga isso no relato. Sem esse ok, a tela fica fora e você relata isso.
 - GET que tem efeito (registra acesso, baixa PDF, dispara algo): ponha em `blockGet`.
 - A trava não promete nada sobre WebRTC, nem sobre o que `allowPost`, `allowWrite`, `allowWebSocket` ou `allowWorkers` liberarem.

@@ -337,7 +337,6 @@ try {
   };
   async function naCaptura(path, antes, ler, aposMascara) {
     const context = await browser.newContext();
-    await context.addInitScript(print.trackShadow);
     const page = await context.newPage();
     await page.goto(baseUrl + path);
     if (aposMascara) {
@@ -468,6 +467,13 @@ try {
   await caso("R5print texto visível dividido por trecho invisível", async () => {
     pages["/pii-visivel"] = '<p>ana<span hidden>!</span>@example.com</p>';
     await assert.rejects(naCaptura("/pii-visivel"), /dado pessoal visível após a máscara/);
+  });
+  await caso("R6shadow raiz fechada declarativa impede o print", async () => {
+    pages["/pii-ssr"] = '<h1>Componente privado</h1><div><template shadowrootmode="closed">privado@teste.local</template></div>';
+    const r = await comPrint("/pii-ssr", "ssr");
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*shadow root fechado/);
+    semArquivo("ssr");
   });
   await caso("R5shadow raiz fechada continua fechada e impede o print", async () => {
     pages["/pii-fechada"] = `<h1>Componente privado</h1><div id=a></div><script>

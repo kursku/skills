@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { checkShadow, ClosedShadow, trackShadow, PERSONAL, PersonalVisible, takePrint } from "./print.mjs";
+import { checkShadow, PrintNotChecked, PERSONAL, PersonalVisible, takePrint } from "./print.mjs";
 
 let args;
 const OPTIONS = {
@@ -329,7 +329,6 @@ async function main() {
       });
     }
 
-    await context.addInitScript(trackShadow);
     context.on("page", (tab) => {
       // Recusar o "sair da página?" impediria de abrir a próxima tela.
       tab.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
@@ -491,7 +490,7 @@ async function main() {
             await takePrint(page, file, mask, secrets);
             printStatus = `print: ${file}`;
           } catch (error) {
-            if (error instanceof ClosedShadow) throw new NotChecked(error.message);
+            if (error instanceof PrintNotChecked) throw new NotChecked(error.message);
             if (error instanceof PersonalVisible) found.push(error.message);
             else printStatus = `print não saiu: ${clean(error.message.split("\n")[0])}`;
           }
