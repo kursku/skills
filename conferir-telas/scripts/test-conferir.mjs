@@ -130,6 +130,8 @@ const api = http.createServer((req, res) => {
   req.on("data", (c) => c.includes("senha-certa") && hits.push("VAZOU outra origem"));
   if (req.method !== "OPTIONS") hits.push(`EXT ${req.method} ${req.url.split("?")[0]}`);
   if (req.url === "/e500") return res.writeHead(500, { "access-control-allow-origin": "*" }).end("x");
+  if (req.url === "/fechado") return res.writeHead(200, { "content-type": "text/html" })
+    .end('<div><template shadowrootmode="closed">privado@teste.local</template></div>');
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "access-control-allow-origin": "*" })
     .end('<h1>Outro endereço</h1><input name=email><input type=password><button>Entrar</button>');
 });
@@ -496,6 +498,21 @@ try {
     assert.equal(r.code, 2, r.out);
     assert.match(r.out, /NÃO CONFERIDO.*quadro/);
     semArquivo("xml");
+  });
+  await caso("R7origem iframe em outra porta impede o print mesmo sem raiz fechada", async () => {
+    pages["/pii-porta"] = `<h1>Contato</h1><iframe src="http://127.0.0.1:${api.address().port}/aberto"></iframe>`;
+    const r = await comPrint("/pii-porta", "porta");
+    semArquivo("porta");
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*outra origem/);
+  });
+  await caso("R7origem iframe de outro site com raiz fechada impede o print", async () => {
+    pages["/pii-outra"] = `<h1>Contato</h1><iframe src="http://localhost:${api.address().port}/fechado"></iframe>`;
+    const r = await comPrint("/pii-outra", "outra");
+    assert.ok(hits.includes("EXT GET /fechado"));
+    semArquivo("outra");
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /NÃO CONFERIDO.*outra origem/);
   });
   await caso("R6shadow raiz fechada declarativa impede o print", async () => {
     pages["/pii-ssr"] = '<h1>Componente privado</h1><div><template shadowrootmode="closed">privado@teste.local</template></div>';

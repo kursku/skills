@@ -16,6 +16,15 @@ function hasClosedShadow(node) {
 }
 
 export async function checkShadow(page) {
+  // O CDP da página pode omitir quadros de outro processo. srcdoc herda a origem da página.
+  const origin = new URL(page.url()).origin;
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    const frameOrigin = await frame.evaluate(() => window.origin).catch(() => {
+      throw new PrintNotChecked("não foi possível conferir a origem do quadro");
+    });
+    if (frameOrigin !== origin) throw new PrintNotChecked("quadro de outra origem");
+  }
   const session = await page.context().newCDPSession(page);
   try {
     const { root } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
