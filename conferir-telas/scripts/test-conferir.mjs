@@ -17,6 +17,8 @@ const pages = {
   "/grava": `<h1>Tela que grava ao abrir sozinha</h1><script>
     fetch('/api/gravar',{method:'POST'}).catch(()=>{});fetch('/api/apagar',{method:'DELETE'}).catch(()=>{});
     navigator.sendBeacon('/api/beacon','x');fetch('/api/entrar',{method:'POST'}).catch(()=>{});fetch('/pdf/1').catch(()=>{});
+    </script>`,
+  "/form-quadro": `<h1>Formulário em quadro</h1><script>
     const f=document.createElement('form');f.method='post';f.action='/api/form';f.target='i';document.body.append(f);
     const i=document.createElement('iframe');i.name='i';document.body.append(i);f.submit();</script>`,
   "/api500": `<h1>Tela com consulta que falha</h1><script>fetch('/api/quebrada?cpf=11122233344')</script>`,
@@ -230,6 +232,12 @@ try {
   assert.deepEqual(writes, ["POST /api/entrar"], `gravação vazou: ${writes}`);
   assert.ok(!hits.includes("GET /pdf/1"), "blockGet não bloqueou");
   assert.match(r.out, /bloquead.*POST \/api\/gravar/i);
+
+  // A navegação bloqueada deixa o quadro com a origem opaca da página de erro do navegador.
+  r = await run(screen("/form-quadro"));
+  assert.deepEqual(hits.filter((h) => !h.startsWith("GET")), ["POST /api/entrar"]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /NÃO CONFERIDO.*outra origem/);
 
   for (const [path, steps, text] of [
     ["/api500", [], /500 GET \/api\/quebrada/],
