@@ -1,6 +1,7 @@
 // Autoteste: site falso local. Uso: node test-conferir.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -21,6 +22,14 @@ const pages = {
   "/tarde": `<h1>Erro que chega depois</h1><p class=erro hidden>x</p><div id=e></div><script>fetch("/lento").then(()=>{e.innerHTML="<p class=erro>Falhou ao carregar</p>"})</script>`,
   "/tour": `<h1>Tela com apresentação</h1><button id=abrir onclick="p.hidden=false">Abrir</button><div id=p hidden>Painel aberto</div><div id=tour style="position:fixed;inset:0;background:#fff">Bem-vindo<button onclick="tour.remove()">Pular</button></div>`,
   "/vazia": ``,
+  "/worker": `<h1>Tela com worker</h1><script>new Worker('/ws.js')</script>`,
+  "/worker-blob": `<h1>Tela com worker de blob</h1><script>new Worker(URL.createObjectURL(new Blob(["fetch('"+location.origin+"/api/blob',{method:'POST'})"])))</script>`,
+  "/worker-iframe": `<h1>Tela com worker via iframe</h1><script>const i=document.createElement('iframe');document.body.append(i);new i.contentWindow.Worker(location.origin+'/ws.js')</script>`,
+  "/shared": `<h1>Tela com SharedWorker</h1><script>new SharedWorker('/sw.js')</script>`,
+  "/post307": `<h1>Envio liberado que redireciona</h1><script>fetch('/r307',{method:'POST'})</script>`,
+  "/get302": `<h1>Leitura que redireciona</h1><script>fetch('/r302');fetch('/r2x')</script>`,
+  "/getok": `<h1>Redirecionamento permitido</h1><div id=o></div><script>fetch('/rok').then(r=>r.text()).then(t=>o.textContent=t)</script>`,
+  "/nav-ok": ``,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -36,12 +45,27 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  const script = (body) => res.writeHead(200, { "content-type": "text/javascript" }).end(body);
+  if (path === "/sw.js") return script("fetch('/api/shared',{method:'POST'})");
+  if (path === "/ws.js") return script("const s=new WebSocket('ws://'+location.host+'/sock');s.onopen=()=>s.send('grava')");
+  if (path === "/r307") return send(307, "", { location: "/api/outra" });
+  if (path === "/r302") return send(302, "", { location: "/pdf/1" });
+  if (path === "/nav-ok") return send(302, "", { location: "/ok" });
+  if (path === "/r2x") return send(302, "", { location: "/r302" });
+  if (path === "/rok") return send(302, "", { location: "/dado" });
   if (path === "/api/quebrada") return send(500, "erro");
   if (path === "/lento") return setTimeout(() => send(200, "ok"), 600);
   if (path === "/favicon.ico") return send(204);
   if (!(path in pages)) return send(200, "ok");
   if (!req.headers.cookie?.includes("s=1")) return send(302, "", { location: "/login" });
   send(200, `<!doctype html><title>t</title><body>${pages[path]}`);
+});
+// Qualquer quadro que chegar por WebSocket é uma escrita que passou.
+server.on("upgrade", (req, socket) => {
+  const accept = crypto.createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.on("data", () => hits.push("WS frame"));
+  socket.on("error", () => {});
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -51,20 +75,36 @@ async function run(config, password = "senha-certa", extra = []) {
   const file = join(dir, "c.json");
   writeFileSync(file, JSON.stringify({ baseUrl, ...config }));
   hits.length = 0;
-  const env = { ...process.env, CONFERIR_USER: "robo@teste.local", CONFERIR_PASSWORD: password };
+  const env = { ...process.env, LOCALAPPDATA: dir, CONFERIR_USER: "robo@teste.local", CONFERIR_PASSWORD: password };
   if (password === null) { delete env.CONFERIR_USER; delete env.CONFERIR_PASSWORD; }
   const child = spawn(process.execPath, [join(here, "conferir.mjs"), "--config", file, "--out", dir, ...extra], { env });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
+  const relogio = setTimeout(() => child.kill(), 60_000);
   const code = await new Promise((r) => child.on("close", r));
+  clearTimeout(relogio);
   assert.ok(!out.includes("senha-certa") && !out.includes("senha-errada"), "a senha apareceu na saída");
   return { code, out };
 }
 const login = { path: "/login", user: "[name=email]", password: "[type=password]", submit: "button", request: "/api/entrar$", ok: "h1:has-text('Pedidos')" };
 const screen = (path, steps = []) => ({ login, stepTimeout: 1500, screens: [{ name: path, path, steps }] });
 
+const falhas = [];
+async function caso(nome, fn) {
+  if (process.env.CASO && !nome.startsWith(process.env.CASO + " ")) return;
+  try {
+    await fn();
+    console.log(`verde ${nome}`);
+  } catch (error) {
+    falhas.push(nome);
+    console.log(`VERMELHO ${nome}\n  ${error.message.split("\n").slice(0, 8).join("\n  ")}`);
+  }
+}
+const escritas = () => hits.filter((h) => !h.startsWith("GET") && h !== "POST /api/entrar");
+
 try {
+  await caso("0 base", async () => {
   let r = await run(screen("/ok", [{ see: "h1" }, { min: [".row", 2] }, { click: "#abrir" }, { see: "text=Painel aberto" }, { absent: ".erro" }]));
   assert.equal(r.code, 0, r.out);
 
@@ -108,7 +148,47 @@ try {
   assert.match(r.out, /foi parar em \/login/);
   r = await run({ login: { ...login, path: "http://localhost:1/login" }, screens: [] });
   assert.equal(r.code, 2, r.out);
-  console.log("conferir-telas: todos os casos passaram.");
+  });
+
+  // Escrita que escapava da trava (achados 1-4).
+  for (const [nome, path] of [["1 worker", "/worker"], ["1 worker de blob", "/worker-blob"], ["1 worker via iframe", "/worker-iframe"], ["2 SharedWorker", "/shared"]]) {
+    await caso(nome, async () => {
+      await run(screen(path, [{ see: "h1" }]));
+      assert.deepEqual(escritas(), [], "gravação vazou");
+    });
+  }
+  await caso("3 login sem request", async () => {
+    const { request, ...semRequest } = login;
+    const r = await run({ ...screen("/ok"), login: semRequest });
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /login\.request/);
+    assert.deepEqual(hits, [], "não podia nem abrir o app");
+  });
+  await caso("4 POST liberado com 307", async () => {
+    await run({ ...screen("/post307"), allowPost: ["/r307$"] });
+    assert.deepEqual([...new Set(escritas())], ["POST /r307"]);
+  });
+  await caso("4 GET com 302 para blockGet", async () => {
+    await run({ ...screen("/get302"), blockGet: ["/pdf/"] });
+    assert.ok(!hits.includes("GET /pdf/1"), `blockGet furado: ${hits}`);
+  });
+  await caso("4 navegação com 302 para blockGet", async () => {
+    await run({ ...screen("/r302"), blockGet: ["/pdf/"] });
+    assert.ok(!hits.includes("GET /pdf/1"), `blockGet furado: ${hits}`);
+  });
+  await caso("4 redirecionamento permitido segue", async () => {
+    const r = await run({ ...screen("/getok", [{ see: "text=ok" }]), blockGet: ["/pdf/"] });
+    assert.equal(r.code, 0, r.out);
+  });
+
+  await caso("4 navegação permitida segue", async () => {
+    const r = await run({ ...screen("/ok"), screens: [{ name: "n", path: "/nav-ok", landsOn: "/ok", steps: [{ see: "text=Pedidos" }] }], blockGet: ["/pdf/"] });
+    assert.equal(r.code, 0, r.out);
+  });
+
+  if (falhas.length) process.exitCode = 1;
+  console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
 } finally {
+  server.closeAllConnections();
   server.close();
 }

@@ -116,6 +116,9 @@ async function main() {
   if (login && new URL(login.path, base).origin !== base.origin) {
     throw new NotChecked("a página de login precisa ficar no mesmo endereço do baseUrl");
   }
+  if (login && (typeof login.request !== "string" || !login.request)) {
+    throw new NotChecked("com login, login.request é obrigatório: a regex do endereço que recebe a senha");
+  }
   if (!screens.length) throw new NotChecked("nenhuma tela para conferir");
 
   const credential = login ? readCredential(base) : null;
@@ -127,17 +130,55 @@ async function main() {
     let loggingIn = false;
     let blocked = [];
     let problems = [];
-    await context.route("**/*", (route) => {
-      const request = route.request();
-      const url = request.url();
-      const isRead = ["GET", "HEAD", "OPTIONS"].includes(request.method());
-      const allowed = isRead
+    const isRead = (method) => ["GET", "HEAD", "OPTIONS"].includes(method);
+    const allowed = (method, url) =>
+      isRead(method)
         ? !matches(config.blockGet, url)
         : matches(config.allowPost, url) || (loggingIn && matches([login.request], url));
-      if (allowed) return route.continue();
-      blocked.push(`${request.method()} ${new URL(url).pathname}`);
+    const block = (route, method, url) => {
+      blocked.push(`${method} ${new URL(url).pathname}`);
       return route.abort("blockedbyclient");
-    });
+    };
+    // O Playwright não devolve à trava o pedido que segue um redirecionamento: cada salto é seguido aqui.
+    const guard = async (route) => {
+      const request = route.request();
+      let url = request.url();
+      let method = request.method();
+      if (!allowed(method, url)) return block(route, method, url);
+      // Leitura só pode escapar por redirecionamento se existir blockGet.
+      if (isRead(method) && !config.blockGet?.length) return route.continue();
+      // Fluxo sem fim não dá para buscar aqui.
+      if (request.resourceType() === "eventsource") return block(route, method, url);
+      const headers = { ...request.headers() };
+      let response = await route.fetch({ maxRedirects: 0 });
+      for (let hop = 0; hop < 10; hop++) {
+        const status = response.status();
+        const location = status >= 300 && status < 400 && response.headers().location;
+        if (!location) return route.fulfill({ response });
+        const next = new URL(location, url);
+        // 307 e 308 repetem o envio em outro endereço: nunca seguidos.
+        if (!isRead(method)) {
+          if (status === 307 || status === 308) return block(route, method, next.href);
+          method = "GET";
+        }
+        if (!allowed(method, next.href)) return block(route, method, next.href);
+        if (next.origin !== new URL(url).origin) delete headers.authorization;
+        url = next.href;
+        if (request.isNavigationRequest()) {
+          const target = JSON.stringify(url).replaceAll("<", "\\u003c");
+          return route.fulfill({ contentType: "text/html", body: `<script>location.replace(${target})</script>` });
+        }
+        response = await route.fetch({ url, method, headers, maxRedirects: 0 });
+      }
+      return route.abort();
+    };
+    await context.route("**/*", (route) => guard(route).catch(() => route.abort().catch(() => {})));
+    // A trava não enxerga o que sai de dentro de um worker.
+    if (!config.allowWorkers) {
+      await context.addInitScript(() => {
+        for (const name of ["Worker", "SharedWorker"]) Object.defineProperty(window, name, { value: undefined });
+      });
+    }
     // Sem connectToServer, a página conversa com um socket de mentira.
     if (!config.allowWebSocket) await context.routeWebSocket(/.*/, () => {});
 
