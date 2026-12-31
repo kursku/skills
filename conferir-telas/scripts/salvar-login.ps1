@@ -7,8 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 # Fora do Windows o Export-Clixml grava a senha sem criptografia.
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Só funciona no Windows. Nada foi salvo.' }
+if (-not $Url.IsAbsoluteUri -or [string]::IsNullOrEmpty($Url.IdnHost)) { throw 'Use um endereço absoluto com host.' }
+if ($Url.UserInfo) { throw 'O endereço não pode levar usuário e senha.' }
 $local = $Url.IdnHost -in 'localhost', '127.0.0.1', '::1'
-if ($Url.Scheme -ne 'https' -and -not $local) { throw 'Use um endereço https.' }
+if ($Url.Scheme -ne 'https' -and -not ($Url.Scheme -eq 'http' -and $local)) { throw 'Use um endereço https (http só neste computador).' }
 $dir = Join-Path $env:LOCALAPPDATA 'conferir-telas'
 $file = Join-Path $dir ("{0}-{1}.xml" -f ($Url.IdnHost -replace '[^\p{L}\p{N}.-]', '_'), $Url.Port)
 

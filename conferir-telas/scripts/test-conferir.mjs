@@ -174,6 +174,40 @@ async function caso(nome, fn) {
 const escritas = () => hits.filter((h) => !h.startsWith("GET") && h !== "POST /api/entrar");
 
 try {
+  const ps1 = readFileSync(join(here, "salvar-login.ps1"), "utf8");
+  // Execute só a validação de URL, entre a guarda de plataforma e o acesso ao disco.
+  const validation = ps1.match(/^if \(\[Environment\]::OSVersion\.Platform[^\r\n]+\r?\n([\s\S]*?)^\$dir = /m);
+  assert.ok(validation, "validação isolada de salvar-login.ps1");
+  const addresses = [
+    ["ftp://localhost", false],
+    ["file://localhost", false],
+    ["https://conta:exemplo@example.invalid", false],
+    ["https://conta@example.invalid", false],
+    ["https:foo", false],
+    ["http://example.invalid", false],
+    ["https://example.invalid", true],
+    ["http://localhost", true],
+    ["http://127.0.0.1", true],
+    ["http://[::1]", true]
+  ];
+  const validate = `
+    $ErrorActionPreference = 'Stop'
+    function Test-Address([uri]$Url) {
+      ${validation[1]}
+    }
+    foreach ($address in (ConvertFrom-Json $env:CONFERIR_TEST_URLS)) {
+      try { Test-Address $address; 'accepted' } catch { 'rejected' }
+    }
+  `;
+  const results = execFileSync("pwsh", ["-NoProfile", "-EncodedCommand", Buffer.from(validate, "utf16le").toString("base64")], {
+    encoding: "utf8",
+    env: { ...process.env, CONFERIR_TEST_URLS: JSON.stringify(addresses.map(([address]) => address)) }
+  }).trim().split(/\r?\n/);
+  assert.equal(results.length, addresses.length);
+  for (const [[address, accepted], result] of addresses.map((entry, index) => [entry, results[index]])) {
+    await caso(`URL do login: ${address}`, () => assert.equal(result, accepted ? "accepted" : "rejected"));
+  }
+
   await caso("0 base", async () => {
   let r = await run(screen("/ok", [{ see: "h1" }, { min: [".row", 2] }, { click: "#abrir" }, { see: "text=Painel aberto" }, { absent: ".erro" }]));
   assert.equal(r.code, 0, r.out);
@@ -255,8 +289,7 @@ try {
     assert.equal(r.code, 0, r.out);
   });
 
-  // Credencial (achados 5-7). O salvar-login.ps1 nunca é executado aqui: só lido.
-  const ps1 = readFileSync(join(here, "salvar-login.ps1"), "utf8");
+  // Credencial (achados 5-7).
   await caso("5 nenhum script imprime a senha salva", async () => {
     assert.doesNotMatch(ps1, /\$Ler|GetNetworkCredential|Import-Clixml/);
   });
