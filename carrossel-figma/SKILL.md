@@ -41,4 +41,4 @@ Custo antes de gerar (`higgsfield generate cost`), ok do Nick antes de gastar. C
 
 ## Conferir
 
-Screenshot de cada lâmina após a montagem. O Higgsfield entrega WEBP (mesmo com URL `.png`). O render do servidor do Figma (screenshot do MCP e export da API) não desenha WEBP: converta para JPEG (`Image.open(f).convert("RGB").save(x.jpg, quality=90)`) antes do `upload_assets`. Procure texto cortado, sobreposição, palavra órfã, cor fora da paleta. 
+Screenshot de cada lâmina após a montagem. O Higgsfield entrega WEBP (mesmo com URL `.png`). O render do servidor do Figma (screenshot do MCP e export da API) não desenha WEBP: converta para JPEG (`Image.open(f).convert("RGB").save("x.jpg", quality=90)`) antes do `upload_assets`. Procure texto cortado, sobreposição, palavra órfã, cor fora da paleta.

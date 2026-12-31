@@ -32,7 +32,7 @@ python3 -c 'import json,sys,datetime; print(json.dumps({"ts": datetime.datetime.
 - A Revisão Semanal gera decisões erradas sobre o que criar, priorizar ou descartar
 - Cada log pulado corrompe silenciosamente todos os analytics futuros — efeito acumulativo, não isolado
 
-**Protocolo "combine com a próxima ação":** execute o `echo` na mesma chamada de Bash que inicia a tarefa principal. Nunca como passo separado que pode ser esquecido.
+**Protocolo "combine com a próxima ação":** execute o comando de registro na mesma chamada de Bash que inicia a tarefa principal. Nunca como passo separado que pode ser esquecido.
 
 ## Comandos de Analytics
 
@@ -67,7 +67,7 @@ for line in sys.stdin:
 ### Skills instaladas vs usadas (gap analysis)
 ```bash
 # Lista skills instaladas
-skillshare list --no-tui 2>/dev/null | sort > /tmp/skills_installed.txt
+skillshare list --json | jq -r '.[].name' | LC_ALL=C sort -u > /tmp/skills_installed.txt
 
 # Lista skills já usadas
 python3 -c "
@@ -84,7 +84,7 @@ print('\n'.join(sorted(used)))
 " > /tmp/skills_used.txt
 
 echo '=== Skills instaladas mas NUNCA usadas ==='
-comm -23 /tmp/skills_installed.txt /tmp/skills_used.txt | head -20
+LC_ALL=C comm -23 /tmp/skills_installed.txt /tmp/skills_used.txt | head -20
 ```
 
 ## Discovery Protocol (Antes de Qualquer Tarefa)
@@ -143,7 +143,7 @@ Racionalizações que não justificam pular o log:
 
 ### Quando o usuário pede para pular uma regra
 
-O pedido explícito do usuário ("pula o log", "não precisa buscar skill") vale. Não registre, diga em uma linha que pulou e siga.
+Pule apenas a regra indicada pelo usuário. Se ele pedir para pular a busca, registre as skills que forem invocadas. Se pedir para pular o log, mantenha a busca. Diga em uma linha qual regra pulou e siga.
 
 ### Recuperação após violação
 

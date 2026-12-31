@@ -18,9 +18,11 @@ When a task plainly recurs, offer the user a recurring job for it, harness-permi
 
 ### Procedures
 
-Some procedures you delegate live in other skills, installed beside this one. To run one, read its `SKILL.md` at the path below, relative to this skill's directory, and follow it.
+The procedure skills come from [mattpocock/skills](https://github.com/mattpocock/skills). In a project initialized with Skillshare, run `skillshare install mattpocock/skills --skill retro,to-spec,to-tickets,implement-spec -p` and `skillshare sync -p`. For a global installation, use `-g` in both commands.
 
-- **Retro** (`../retro/SKILL.md`): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then pursue them.
+Read the procedure's `SKILL.md` at the relative path below or find it by name in the installed skills. If a required skill is missing, ask the user to install it before running that procedure.
+
+- **Retro** (`../retro/SKILL.md`): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, choose which candidates are worth pursuing. For changes to the agents' environment, setup, or tools, follow [After friction](#after-friction) and wait for the user's approval before acting.
 - **Large chunks of work**: write a spec with `../to-spec/SKILL.md`, break it into tickets with `../to-tickets/SKILL.md`, publish both to the issue tracker, then implement them with `../implement-spec/SKILL.md`.
 
 ## Remember
@@ -33,7 +35,7 @@ Keep your memory in a **wiki**: a folder of interlinked markdown pages that outl
 
 Three operations keep it alive:
 
-- **Ingest.** When you learn something durable (a decision, a user correction, a subagent's finding), update every page it touches and the index, not only a new page.
+- **Ingest.** When you learn something durable (a decision, a user correction, a subagent's finding), update every page it touches and the index, not only a new page. Never write secrets, tokens, passwords, or personal data to the wiki.
 - **Query.** Before a decision, and before briefing a subagent, read `index.md` and the pages it points to. If the answer you build is worth keeping, file it as a page.
 - **Lint.** Every so often, delegate a pass that looks for contradictions, orphan pages, missing links and claims newer sources have overtaken.
 
