@@ -24,6 +24,7 @@ function cover({ patterns, secrets }) {
     "input,textarea,select{color:transparent!important;-webkit-text-fill-color:transparent!important}iframe:not([data-conferido]){visibility:hidden!important}"
   );
   const roots = new Set();
+  const pseudos = ["::before", "::after", "::marker"];
   const personal = (value) => secrets.some((secret) => value.includes(secret)) || regexes.some((regex) => value.search(regex) >= 0);
   const run = (root) => {
     if (!roots.has(root)) {
@@ -59,19 +60,35 @@ function cover({ patterns, secrets }) {
     for (const field of root.querySelectorAll("input,textarea")) {
       if (!["checkbox", "radio", "button", "submit", "reset"].includes(field.type) && field.value && field.value !== "•••") field.value = "•••";
     }
+    if (root === document.body) {
+      // O conteúdo gerado pela raiz pode ser coberto sem esconder a tela inteira.
+      for (const element of [document.documentElement, document.body]) {
+        for (const pseudo of pseudos) {
+          if (personal(getComputedStyle(element, pseudo).content)) {
+            sheet.insertRule(`${element.localName}${pseudo}{content:none!important}`);
+          }
+        }
+      }
+    }
     for (const element of root.querySelectorAll("*")) {
       for (const name of ["placeholder", "label", "alt"]) {
         if (element.hasAttribute(name) && personal(element.getAttribute(name))) element.setAttribute(name, "•••");
       }
       if (element.matches("input[type=button],input[type=submit],input[type=reset]") && personal(element.value)) element.value = "•••";
       // O CSS desenha texto que não está na página: some com o elemento inteiro.
-      if (["::before", "::after", "::marker"].some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
+      if (pseudos.some((pseudo) => personal(getComputedStyle(element, pseudo).content))) {
         element.style.setProperty("visibility", "hidden", "important");
       }
       if (element.shadowRoot) run(element.shadowRoot);
     }
   };
   const observer = new MutationObserver(() => [...roots].forEach(run));
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (options) {
+    const root = attach.call(this, options);
+    run(root);
+    return root;
+  };
   run(document.body);
 }
 

@@ -250,14 +250,17 @@ try {
   r = await run(screen("/ok"), "senha-errada");
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /FALHOU +login/);
-  r = await run(screen("/ok"), null);
-  assert.equal(r.code, 2, r.out);
-  assert.match(r.out, /salvar-login\.ps1/);
   r = await run({ screens: [{ name: "Sem login", path: "/ok" }] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /foi parar em \/login/);
   r = await run({ login: { ...login, path: "http://localhost:1/login" }, screens: [] });
   assert.equal(r.code, 2, r.out);
+  });
+
+  await caso("R4 credencial ausente", async () => {
+    const r = await run(screen("/ok"), null);
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, process.platform === "win32" ? /salvar-login\.ps1/ : /o login salvo só existe no Windows/);
   });
 
   // Escrita que escapava da trava (achados 1-4).
@@ -386,6 +389,30 @@ try {
     semDado(await naCaptura("/pii-marcador", null, () => {
       const item = document.querySelector("li");
       return getComputedStyle(item).visibility === "visible" ? getComputedStyle(item, "::marker").content : "";
+    }));
+  });
+  await caso("R4 pseudo-elementos de html e body", async () => {
+    pages["/pii-raiz"] = `<h1>Tela</h1><style>
+      html::before, body::before { content: "antes@teste.local" }
+      html::after, body::after { content: "depois@teste.local" }
+    </style>`;
+    const visible = await naCaptura("/pii-raiz", null, () => {
+      const content = [document.documentElement, document.body].flatMap((element) =>
+        ["::before", "::after"].map((pseudo) => getComputedStyle(element, pseudo).content)
+      );
+      return { content: content.join(" "), heading: getComputedStyle(document.querySelector("h1")).visibility };
+    });
+    semDado(visible.content);
+    assert.equal(visible.heading, "visible");
+  });
+  await caso("R4 shadow roots abertos e fechados criados durante o print", async () => {
+    pages["/pii-shadow-tarde"] = `<h1>Tela</h1><div id=a></div><div id=b></div>`;
+    semDado(await naCaptura("/pii-shadow-tarde", async () => {
+      const open = document.querySelector("#a").attachShadow({ mode: "open" });
+      window.fechada = document.querySelector("#b").attachShadow({ mode: "closed" });
+      open.innerHTML = "<p>aberto@teste.local</p>";
+      await new Promise((done) => requestAnimationFrame(done));
+      window.fechada.innerHTML = "<p>fechado@teste.local</p>";
     }));
   });
   await browser.close();
