@@ -113,7 +113,7 @@ function validate(config) {
     const extra = Object.keys(value).filter((key) => !fields.includes(key));
     if (extra.length) bad(`${where}: campo desconhecido ${extra.join(", ")}`);
   };
-  only(config, ["baseUrl", "login", "dismiss", "blockGet", "allowPost", "allowWebSocket", "allowWorkers", "ignore", "mask", "stepTimeout", "screens"], "raiz");
+  only(config, ["baseUrl", "login", "dismiss", "blockGet", "allowPost", "allowWrite", "allowWebSocket", "allowWorkers", "ignore", "mask", "stepTimeout", "screens"], "raiz");
   if (config.login !== undefined) {
     const fields = ["path", "user", "password", "submit", "request", "ok"];
     only(config.login, fields, "login");
@@ -131,7 +131,7 @@ function validate(config) {
       bad(`${field}: regex inválida ${pattern}`);
     }
   };
-  for (const field of ["blockGet", "allowPost", "ignore"]) for (const pattern of list(field)) regex(pattern, field);
+  for (const field of ["blockGet", "allowPost", "allowWrite", "ignore"]) for (const pattern of list(field)) regex(pattern, field);
   if (config.login) regex(config.login.request, "login.request");
   list("dismiss");
   list("mask");
@@ -141,7 +141,7 @@ function validate(config) {
   if (config.stepTimeout !== undefined && !(Number.isFinite(config.stepTimeout) && config.stepTimeout > 0)) bad("stepTimeout é um número de milissegundos");
   if (!Array.isArray(config.screens)) bad("screens precisa ser uma lista");
   for (const screen of config.screens) {
-    only(screen, ["name", "path", "steps", "only", "landsOn", "allowBlocked"], "tela");
+    only(screen, ["name", "path", "steps", "only", "landsOn"], "tela");
     if (!text(screen.name)) bad("toda tela precisa de name");
     const where = `tela ${screen.name}`;
     if (!text(screen.path) || !screen.path.startsWith("/") || screen.path.startsWith("//")) bad(`${where}: path precisa começar com /`);
@@ -191,7 +191,7 @@ async function main() {
     const allowed = (method, url) =>
       isRead(method)
         ? !matches(config.blockGet, url)
-        : matches(config.allowPost, url) || (loggingIn && matches([login.request], url));
+        : matches(config.allowWrite, url) || (method === "POST" && matches(config.allowPost, url)) || (loggingIn && matches([login.request], url));
     const block = (route, method, url) => {
       blocked.push(`${method} ${new URL(url).pathname}`);
       return route.abort("blockedbyclient");
@@ -331,13 +331,12 @@ async function main() {
         }
         const found = [...new Set(problems)].filter((problem) => !matches(config.ignore, problem));
         const held = [...new Set(blocked)].map(clean);
-        // Tela que lê por POST passaria vazia: o bloqueio reprova, salvo allowBlocked. O ignore não o esconde.
-        if (!screen.allowBlocked) found.push(...held.map((entry) => `bloqueado pela trava: ${entry}`));
+        // Tela que lê por POST passaria vazia: o bloqueio reprova. O ignore não o esconde.
+        found.push(...held.map((entry) => `bloqueado pela trava: ${entry}`));
         const failed = found.length > 0;
         if (failed) failures++;
         console.log(`${failed ? "FALHOU" : "passou"}  ${device}  ${screen.name}`);
         for (const problem of found) console.log(`    - ${problem}`);
-        if (screen.allowBlocked && held.length) console.log(`    (bloqueado pela trava, aceito por allowBlocked: ${held.join(", ")})`);
         if (failed || args.prints) {
           mkdirSync(out, { recursive: true });
           const file = join(out, `${device}-${screen.name.replace(/[^\p{L}\p{N}]+/gu, "-")}.png`);

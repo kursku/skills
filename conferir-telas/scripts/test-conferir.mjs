@@ -45,6 +45,8 @@ const pages = {
   "/wssend": `<h1>Tela que pede dado por WebSocket</h1><script>const s=new WebSocket('ws://'+location.host+'/sock');s.onopen=()=>s.send('assina')</script>`,
   "/pub-spa": `<h1>App</h1><input name=email><input type=password><button onclick="fetch('/api/entrar',{method:'POST',body:JSON.stringify(document.querySelector('[type=password]').value)}).then(r=>{if(r.ok)menu()})">Entrar</button><script>
     function menu(){document.body.insertAdjacentHTML('beforeend','<nav>Menu do painel</nav>')}if(document.cookie.includes('s=1'))menu()</script>`,
+  "/metodos": `<h1>Vários métodos</h1><script>for(const method of ['DELETE','PUT','PATCH','POST'])fetch('/api/itens',{method}).catch(()=>{})</script>`,
+  "/metrica": `<h1>Tela que manda métrica</h1><script>fetch('/api/metrica',{method:'POST'}).catch(()=>{});fetch('/api/metrica',{method:'PUT'}).catch(()=>{})</script>`,
   "/larga": `<h1>Tela mais larga que o celular</h1><div style="width:900px">tabela</div>`
 };
 const server = http.createServer((req, res) => {
@@ -303,11 +305,7 @@ try {
   await caso("16 campo desconhecido na raiz", () => naoConferido({ ...screen("/ok"), blockget: ["/pdf/"] }, /blockget/));
   await caso("17 bloqueio reprova", () => reprova(screen("/rpc"), /bloqueado pela trava: POST \/api\/rpc/));
   await caso("17 envio por WebSocket reprova", () => reprova(screen("/wssend"), /bloqueado pela trava: WEBSOCKET/));
-  await caso("17 allowBlocked por tela", async () => {
-    const r = await run({ ...screen("/ok"), screens: [{ name: "r", path: "/rpc", allowBlocked: true }] });
-    assert.equal(r.code, 0, r.out);
-    assert.deepEqual(escritas(), []);
-  });
+  await caso("R2 allowBlocked deixou de existir", () => naoConferido(tela({ allowBlocked: true }), /allowBlocked/));
 
   // Robustez (achados 18-19): não conseguir conferir sai 2, nunca 1 nem 0.
   for (const [nome, extra, texto] of [
@@ -341,6 +339,18 @@ try {
     const r = await run({ login: spa, stepTimeout: 1500, screens: [{ name: "painel", path: "/pub-spa" }] }, "senha-errada");
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /FALHOU +login/);
+  });
+  await caso("R2 allowPost libera só POST", async () => {
+    await run({ ...screen("/metodos"), allowPost: ["/api/itens$"] });
+    assert.deepEqual([...new Set(escritas())], ["POST /api/itens"]);
+  });
+  await caso("R2 allowWrite deixa passar só o listado", async () => {
+    let r = await run({ ...screen("/metrica"), allowWrite: ["/api/metrica$"] });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual([...new Set(escritas())].sort(), ["POST /api/metrica", "PUT /api/metrica"]);
+    r = await run({ ...screen("/metodos"), allowWrite: ["/api/metrica$"] });
+    assert.equal(r.code, 1, r.out);
+    assert.deepEqual(escritas(), []);
   });
   if (falhas.length) process.exitCode = 1;
   console.log(falhas.length ? `conferir-telas: ${falhas.length} caso(s) vermelho(s).` : "conferir-telas: todos os casos passaram.");
