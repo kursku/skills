@@ -41,4 +41,4 @@ A senha não passa por você: não peça no chat, não rode `salvar-login.ps1`, 
 
 - Dado pessoal que sobra visível após a máscara reprova a tela. Frame de outra origem, frame que navega durante a captura, shadow root fechado, quadro sem máscara ou dado pessoal em `::before` ou `::after`, mesmo oculto, deixam o print como não conferido. O script descarta esse print, relata as falhas já encontradas e segue com as outras telas. A saída é 1 se houver falha e 2 se houver print não conferido sem nenhuma falha.
 
-Depois de mudar o script: `node scripts/test-conferir.mjs` (leva alguns minutos; usa site falso local).
+Depois de mudar o script, rode o autoteste da pasta da skill (`cd <pasta da skill>`, depois `node scripts/test-conferir.mjs`). Leva alguns minutos e usa um site falso local.

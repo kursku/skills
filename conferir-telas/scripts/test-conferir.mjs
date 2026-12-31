@@ -334,7 +334,15 @@ try {
   });
 
   // Dado pessoal no print (achados 8-11): confere o que está na página no instante da captura.
-  const { chromium } = createRequire(join(execSync("npm root -g", { encoding: "utf8" }).trim(), "x.js"))("playwright");
+  // Mesma ordem do conferir.mjs: o Playwright do projeto e, se faltar, o global.
+  const loadPlaywright = () => {
+    try {
+      return createRequire(join(process.cwd(), "package.json"))("playwright");
+    } catch {
+      return createRequire(join(execSync("npm root -g", { encoding: "utf8" }).trim(), "x.js"))("playwright");
+    }
+  };
+  const { chromium } = loadPlaywright();
   const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));
   const textoDaPagina = async (page) => {
     let all = "";
